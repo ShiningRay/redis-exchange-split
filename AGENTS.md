@@ -21,6 +21,7 @@ This repository is at the design and scaffold stage. Do not use it for real fund
 - Preserve price-time priority, receive-side fees, and the existing BUY negative-score book convention.
 - Use two disposable Redis databases for integration specs. Never default to a production URL.
 - Add regression coverage for duplicate delivery, crashes on both sides of settlement/ACK, cancel-vs-match ordering, and failover arbitration.
+- When implementing a scenario from `docs/test-scenarios.md`, keep its ID in the spec description and assert the listed post-recovery invariants.
 - Keep the original `redis-exchange` repository unchanged. Compatibility is provided by this gem's public API, not by monkey patches.
 
 ## Verification

@@ -2,6 +2,8 @@
 
 This matrix is a release checklist. A passing happy-path matching suite is not sufficient.
 
+See `docs/test-scenarios.md` for concrete fixtures, named injection points, downtime-versus-data-rollback distinctions, and milestone mapping.
+
 ## Global Invariants
 
 Every test asserts the relevant invariants after recovery:

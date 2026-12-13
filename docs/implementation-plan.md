@@ -27,6 +27,7 @@
 - [ ] Add configuration seed/version APIs and scale validation.
 - [ ] Add independent matching/account Redis spec factories with flush safety guards.
 - [ ] Add deterministic IDs and clock controls for tests.
+- [ ] Implement the named fault points, state snapshots, invariant checker, and test-owned Redis lifecycle controls defined in `docs/test-scenarios.md`.
 
 ### Tests
 
@@ -155,6 +156,7 @@
 ### Release Gates
 
 - [ ] No open correctness failure in `docs/failure-matrix.md`.
+- [ ] Every P0 scenario in `docs/test-scenarios.md` is implemented and green at its introducing milestone.
 - [ ] No red, skipped, or silently excluded recovery test.
 - [ ] No negative balances, duplicate ledger effects, unexplained holds, or unsafe GC in soak tests.
 - [ ] Legacy differential results match for every explicitly supported behavior.

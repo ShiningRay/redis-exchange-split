@@ -22,7 +22,8 @@ Gem::Specification.new do |spec|
       'docs/proposal.md',
       'docs/architecture.md',
       'docs/implementation-plan.md',
-      'docs/failure-matrix.md'
+      'docs/failure-matrix.md',
+      'docs/test-scenarios.md'
     ]
   end
   spec.require_paths = ['lib']

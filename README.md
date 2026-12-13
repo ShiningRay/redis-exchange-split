@@ -18,6 +18,7 @@ The project uses:
 - [Architecture](docs/architecture.md): component ownership, key schema, protocols, API, and durability model.
 - [Implementation Plan](docs/implementation-plan.md): ordered milestones and release gates.
 - [Failure Matrix](docs/failure-matrix.md): crash windows, recovery behavior, and required fault-injection tests.
+- [Test Scenarios](docs/test-scenarios.md): concrete fixtures and 46 boundary, abort, downtime, rollback, and ordering scenarios for future RSpec code.
 
 ## Relationship to redis-exchange
 
