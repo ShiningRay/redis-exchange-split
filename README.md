@@ -10,7 +10,7 @@ The project uses:
 - account-side atomic, idempotent settlement of balances, holds, fees, and ledger entries;
 - a dedicated pending-first settlement worker and explicit recovery states.
 
-> **Status:** architecture and gem scaffold only. No matching or settlement implementation is available yet. Do not use this repository for real funds.
+> **Status:** work in progress. LIMIT matching, account holds, atomic settlement, cancellation, and safe outbox GC are implemented and covered by real two-Redis integration tests. MARKET orders, strict journaling, reconciliation, migration, and the release gates are not complete. Do not use this repository for real funds.
 
 ## Design Documents
 
@@ -30,6 +30,19 @@ The original `redis-exchange` gem remains a single-Redis engine and is not modif
 - hold accounting and settlement visibility differ from the legacy ledger timing.
 
 The original gem is intended for differential/contract testing only, not as a runtime dependency.
+
+## Implemented so far
+
+- `RedisExchange::Split::Client` with separate matching and account connections;
+- `declare_intent` -> `reserve_hold` -> `match_order` -> settlement worker protocol;
+- simulate -> plan -> commit matching for LIMIT orders, including BUY negative scores,
+  FIFO queues, partial fills, receive-side fees, dust release, and resting orders;
+- idempotent `reserve_hold.lua` and `settle_event.lua` with payload hashes, per-hold
+  sequences, batch progress, and contiguous settled/ACK watermarks;
+- cancellation serialized against matching;
+- outbox GC that requires both the archive and ACK watermarks;
+- real-Redis specs covering B01, B02, B04, B05, B06, B07, B08, B09, B10, B11, B12,
+  plus duplicate delivery, payload mismatch, and out-of-order rejection.
 
 ## Development
 

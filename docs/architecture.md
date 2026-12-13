@@ -46,16 +46,24 @@ All monetary values are decimal strings containing scaled integers. New keys are
 | `queue:{symbol}:{side}:{price}` | List | FIFO order IDs at one price |
 | `volume:{symbol}:{side}` | Hash | Open quantity per price |
 | `order:{order_id}` | Hash | Active order and remaining reserved amount metadata |
+| `seq:{symbol}` | String | Matching-side book-change sequence counter |
+| `ticker:{symbol}` | Hash | Last trade and top-of-book snapshot (legacy-compatible projection) |
+| `user_orders:{user_id}:{symbol}` | Sorted set | Resting order index used by `active_orders` |
 | `split:intent:{order_id}` | Hash | Persistent request hash, state, epoch, and final match result |
 | `split:epoch:{symbol}` | String | Current matching epoch for fencing |
+| `split:batch_seq:{symbol}` | String | Monotonic settlement batch identifier source |
 | `split:outbox_seq:{symbol}` | String | Monotonic settlement event sequence |
 | `split:settlement_outbox:{symbol}` | Stream | Uncapped settlement events |
 | `split:outbox_index:{symbol}` | Hash | `event_seq -> stream entry id` for recovery and safe GC |
+| `split:ack_seq:{symbol}` | String | Contiguous outbox entries acknowledged by the settlement worker |
+| `split:archived_seq:{symbol}` | String | Contiguous outbox entries durably archived outside Redis |
 | `trades:{symbol}` | Stream | Matched-not-necessarily-settled trade projection |
 | `orders:{symbol}` | Stream | Matching-side order events |
 | `depth:{symbol}` | Stream | Matching-side depth events |
 
-`order_tombstone` may remain a short-lived lookup optimization, but correctness must not depend on its TTL.
+`order_tombstone:{order_id}` may remain a short-lived lookup optimization, but correctness must not depend on its TTL: `split:intent:{order_id}` is the durable identity. `system:maintenance_mode` remains a global matching-side switch.
+
+Scripts access per-price queue keys and per-user balance keys that are not in the KEYS argument. This is supported on a single non-clustered primary, which is the documented deployment for both instances; Redis Cluster is explicitly unsupported because those keys have no common hash slot.
 
 ### 3.2 Account Redis
 
@@ -68,11 +76,17 @@ All monetary values are decimal strings containing scaled integers. New keys are
 | `split:order_settlement:{order_id}` | Hash | Pending/final settlement status and final public result |
 | `split:settled_seq:{symbol}` | String | Contiguous account-applied outbox sequence |
 | `split:settled_trades:{symbol}` | Stream | Settled trade projection for downstream consumers |
+| `split:account_epoch:{symbol}` | String | Account-side expected matching epoch for settlement fencing |
+| `split:market_config:{symbol}` | Hash | Account-side configuration snapshot used to validate settlement payloads |
+| `split:wallet_op:{biz_id}` | Hash | Persistent request hash and first result for deposits/withdrawals |
+| `split:recovery_required` | Hash | Per-symbol count of halted, alertable settlement states |
 | `ledger_seq:{user_id}:{asset}` | String | Per-user-asset ledger sequence |
 | `account_ledger` | Stream | Actual balance-affecting entries |
 | `fees:{asset}` | Hash | Collected fees in asset balance units |
 
 Settlement and hold records have no arbitrary 24-hour TTL. Hot records may only be removed under a documented archival and maximum-replay retention policy.
+
+The settlement outbox consumer group lives on `split:settlement_outbox:{symbol}` itself; no separate group key is created. `split:ack_seq` is advanced only after the account settlement commit and any configured journal append succeed. `split:archived_seq` is advanced only by the archival job, and outbox GC must wait for both watermarks.
 
 ### 3.3 Hold Fields
 

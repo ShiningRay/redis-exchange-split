@@ -21,20 +21,20 @@
 
 ### Implementation
 
-- [ ] Add `RedisExchange::Split::Client` construction with separate `matching_redis` and `account_redis` connections.
+- [x] Add `RedisExchange::Split::Client` construction with separate `matching_redis` and `account_redis` connections.
 - [ ] Add immutable request/result value objects, canonical request hashing, error codes, and monotonic timeout handling.
-- [ ] Add the Lua loader with `SCRIPT LOAD`, `EVALSHA`, and `NOSCRIPT` reload.
-- [ ] Add configuration seed/version APIs and scale validation.
-- [ ] Add independent matching/account Redis spec factories with flush safety guards.
+- [x] Add the Lua loader with `SCRIPT LOAD`, `EVALSHA`, and `NOSCRIPT` reload.
+- [x] Add configuration seed/version APIs and scale validation.
+- [x] Add independent matching/account Redis spec factories with flush safety guards.
 - [ ] Add deterministic IDs and clock controls for tests.
 - [ ] Implement the named fault points, state snapshots, invariant checker, and test-owned Redis lifecycle controls defined in `docs/test-scenarios.md`.
 
 ### Tests
 
-- [ ] Same request produces the same hash across processes.
-- [ ] Same `order_id` with changed amount/price/side fails with `REQUEST_HASH_MISMATCH`.
-- [ ] Test setup refuses non-disposable Redis targets by default.
-- [ ] Lua reload works after `SCRIPT FLUSH` on either instance.
+- [x] Same request produces the same hash across processes.
+- [x] Same `order_id` with changed amount/price/side fails with `REQUEST_HASH_MISMATCH`.
+- [x] Test setup refuses non-disposable Redis targets by default.
+- [x] Lua reload works after `SCRIPT FLUSH` on either instance.
 
 **Exit:** public contracts are executable and both Redis connections are independently testable.
 
@@ -42,19 +42,19 @@
 
 ### Implementation
 
-- [ ] Add `reserve_hold.lua` with available-to-reserved movement, hold creation, ledger entry, and persistent first-response replay.
-- [ ] Add `settle_event.lua` for trade, dust release, unused-hold release, and cancellation release events.
-- [ ] Add per-hold sequence validation, batch progress, contiguous settled watermarks, and final order settlement results.
-- [ ] Add persistent event payload hashes and mismatch handling.
-- [ ] Add account-side balance operations for deposits/withdrawals without allowing withdrawal of held funds.
+- [x] Add `reserve_hold.lua` with available-to-reserved movement, hold creation, ledger entry, and persistent first-response replay.
+- [x] Add `settle_event.lua` for trade, dust release, unused-hold release, and cancellation release events.
+- [x] Add per-hold sequence validation, batch progress, contiguous settled watermarks, and final order settlement results.
+- [x] Add persistent event payload hashes and mismatch handling.
+- [x] Add account-side balance operations for deposits/withdrawals without allowing withdrawal of held funds.
 
 ### Tests
 
-- [ ] Insufficient funds create neither hold nor ledger entry.
-- [ ] Replaying reserve/settlement returns the original response and changes no state twice.
-- [ ] Replaying an event ID with a different payload halts with `SETTLEMENT_PAYLOAD_MISMATCH`.
-- [ ] All trade legs, fees, ledger post-balances, and hold changes commit together.
-- [ ] Out-of-order hold events fail without changing balances.
+- [x] Insufficient funds create neither hold nor ledger entry.
+- [x] Replaying reserve/settlement returns the original response and changes no state twice.
+- [x] Replaying an event ID with a different payload halts with `SETTLEMENT_PAYLOAD_MISMATCH`.
+- [x] All trade legs, fees, ledger post-balances, and hold changes commit together.
+- [x] Out-of-order hold events fail without changing balances.
 - [ ] Negative available/reserved balances are rejected in every path.
 
 **Exit:** account-side financial effects are idempotent and explainable without any matching implementation.
@@ -63,19 +63,19 @@
 
 ### Implementation
 
-- [ ] Add `declare_intent.lua`, `mark_intent_reserved.lua`, and `abort_intent.lua`.
+- [x] Add `declare_intent.lua`, `mark_intent_reserved.lua`, and `abort_intent.lua`.
 - [ ] Implement a pure Ruby matching reference model for differential tests.
-- [ ] Implement `match_order.lua` with separate simulation, complete plan generation, and a non-business-failing commit phase.
-- [ ] Preserve BUY negative scores, FIFO queues, partial fills, receive-side fees, scale conversion, dust, and terminal order behavior.
-- [ ] Emit complete batched trade/release events and outbox indexes atomically with book changes.
-- [ ] Add `PRICE_CAP_REQUIRED` for uncapped MARKET BUY; other MARKET types remain disabled until M5.
+- [x] Implement `match_order.lua` with separate simulation, complete plan generation, and a non-business-failing commit phase.
+- [x] Preserve BUY negative scores, FIFO queues, partial fills, receive-side fees, scale conversion, dust, and terminal order behavior.
+- [x] Emit complete batched trade/release events and outbox indexes atomically with book changes.
+- [x] Add `PRICE_CAP_REQUIRED` for uncapped MARKET BUY; other MARKET types remain disabled until M5.
 
 ### Tests
 
-- [ ] No Redis writes occur when simulation/plan validation returns a business error.
-- [ ] Every accepted match produces a complete event batch in the same commit as the book update.
+- [x] No Redis writes occur when simulation/plan validation returns a business error.
+- [x] Every accepted match produces a complete event batch in the same commit as the book update.
 - [ ] Differential tests against legacy `redis-exchange` cover prices, partial fills, FIFO, fees, dust, and scale boundaries.
-- [ ] Reusing an intent returns its original match result without a second match.
+- [x] Reusing an intent returns its original match result without a second match.
 - [ ] An aborted intent can never be matched later.
 
 **Exit:** LIMIT order books cannot become changed without a complete corresponding outbox batch inside the matching domain.
@@ -84,12 +84,12 @@
 
 ### Implementation
 
-- [ ] Add per-symbol `SettlementWorker` with own-PEL-first processing, idle claiming, ordered new reads, and ACK after account commit.
-- [ ] Add batch completion and `split:order_settlement` final results.
+- [x] Add per-symbol `SettlementWorker` with own-PEL-first processing, idle claiming, ordered new reads, and ACK after account commit.
+- [x] Add batch completion and `split:order_settlement` final results.
 - [ ] Add synchronous waiting and explicit `PENDING_SETTLEMENT` timeout responses.
-- [ ] Implement stable cancellation commands and match/cancel serialization with per-hold sequencing.
+- [x] Implement stable cancellation commands and match/cancel serialization with per-hold sequencing.
 - [ ] Add backpressure, lag/age metrics, structured logs, and graceful shutdown.
-- [ ] Add safe outbox GC based on archival and contiguous ACK watermarks, not stream length pressure.
+- [x] Add safe outbox GC based on archival and contiguous ACK watermarks, not stream length pressure.
 
 ### Tests
 
@@ -98,7 +98,7 @@
 - [ ] Cancel-versus-match races yield exactly one legal sequence of trade/release events.
 - [ ] Sync responses return only after the required settlement result is visible.
 - [ ] A sync timeout is queryable and retryable under the original order ID.
-- [ ] Unsettled outbox entries cannot be trimmed.
+- [x] Unsettled outbox entries cannot be trimmed.
 
 **Exit:** the supported LIMIT and cancellation flow works end to end under ordinary process crashes and duplicate delivery.
 
