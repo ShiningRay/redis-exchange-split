@@ -161,7 +161,7 @@
 - [x] No negative balances, duplicate ledger effects, unexplained holds, or unsafe GC in soak tests.
 - [x] Legacy differential results match for every explicitly supported behavior.
 - [x] Baseline versus strict durability limitations are documented and enforced in configuration.
-- [ ] A fresh clone can install, test, build, and run the documented recovery rehearsal.
+- [x] A fresh clone can install, test, build, and run the documented recovery rehearsal.
 
 **Exit:** remove the “do not use for real funds” warning only after these gates are explicitly reviewed.
 
