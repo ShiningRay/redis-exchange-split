@@ -33,9 +33,9 @@ module SplitSpec
       @account = Redis.new(url: account_url)
       @matching.ping
       @account.ping
-      if db_for(matching_url) == db_for(account_url)
-        raise "matching and account must use different Redis databases (#{matching_url})"
-      end
+      return unless db_for(matching_url) == db_for(account_url)
+
+      raise "matching and account must use different Redis databases (#{matching_url})"
     end
 
     def flush!
@@ -59,9 +59,9 @@ module SplitSpec
       unless loopback || unix
         raise "refusing non-disposable Redis host #{uri.host.inspect}; set SPLIT_TEST_ALLOW_NONDISPOSABLE=1 to override"
       end
-      if db_for(url).zero?
-        raise 'refusing Redis database 0; choose a disposable database (e.g. /14 and /15)'
-      end
+      return unless db_for(url).zero?
+
+      raise 'refusing Redis database 0; choose a disposable database (e.g. /14 and /15)'
     end
 
     def db_for(url)

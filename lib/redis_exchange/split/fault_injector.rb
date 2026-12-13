@@ -51,7 +51,7 @@ module RedisExchange
     class NullFaultInjector
       def trigger(_point, _context = {}); end
 
-      def on(_point, &_block)
+      def on(_point, &)
         self
       end
 

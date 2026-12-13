@@ -72,22 +72,49 @@ module RedisExchange
 
       def snapshot(symbol)
         outbox = Keys.settlement_outbox(symbol)
-        first_entries = matching.xrange(outbox, '-', '+', count: 1)
-        oldest_occurred_at = first_entries.dig(0, 1, 'payload')
-        oldest_age_ms = oldest_occurred_at ? clock.now_ms - JSON.parse(oldest_occurred_at)['occurred_at'].to_i : 0
+        outbox_seq = (matching.get(Keys.outbox_seq(symbol)) || 0).to_i
+        ack_seq = (matching.get(Keys.ack_seq(symbol)) || 0).to_i
+        oldest_age_ms = oldest_unsettled_age_ms(symbol, outbox, ack_seq)
 
         {
           symbol: symbol,
           outbox_length: matching.xlen(outbox),
+          unsettled_count: [outbox_seq - ack_seq, 0].max,
           oldest_unsettled_age_ms: oldest_age_ms,
-          outbox_seq: (matching.get(Keys.outbox_seq(symbol)) || 0).to_i,
-          ack_seq: (matching.get(Keys.ack_seq(symbol)) || 0).to_i,
+          outbox_seq: outbox_seq,
+          ack_seq: ack_seq,
           archived_seq: (matching.get(Keys.archived_seq(symbol)) || 0).to_i,
           account_settled_seq: (account.get(Keys.settled_seq(symbol)) || 0).to_i,
-          pending_groups: matching.xpending(outbox, 'split-settlement') || {},
+          pending_groups: pending_groups(outbox),
           recovery_required: (account.hget(Keys.recovery_required, symbol) || 0).to_i,
           epoch: (matching.get(Keys.epoch(symbol)) || 0).to_i
         }
+      end
+
+      private
+
+      # Age is measured from the first entry the account side has not applied,
+      # not from the oldest entry still resident in the stream.
+      def oldest_unsettled_age_ms(symbol, outbox, ack_seq)
+        stream_id = matching.hget(Keys.outbox_index(symbol), (ack_seq + 1).to_s)
+        entries = if stream_id
+                    matching.xrange(outbox, stream_id, '+', count: 1)
+                  else
+                    matching.xrange(outbox, '-', '+', count: 1)
+                  end
+        payload = entries.dig(0, 1, 'payload')
+        return 0 if payload.nil?
+
+        occurred_at = JSON.parse(payload)['occurred_at'].to_i
+        [clock.now_ms - occurred_at, 0].max
+      rescue JSON::ParserError
+        0
+      end
+
+      def pending_groups(outbox)
+        matching.xpending(outbox, 'split-settlement') || {}
+      rescue ::Redis::CommandError
+        {}
       end
     end
   end

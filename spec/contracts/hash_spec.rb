@@ -34,9 +34,9 @@ RSpec.describe RedisExchange::Split::Contracts do
   it 'distinguishes an absent cap from a zero cap' do
     base = hash_for
     with_cap = described_class.request_hash({
-      symbol: 'BTCUSDT', side: 'BUY', order_type: 'MARKET', order_id: 'o1',
-      user_id: 'u1', price_limit: 0, price_cap: 3_000_000, quantity: 10_000_000
-    })
+                                              symbol: 'BTCUSDT', side: 'BUY', order_type: 'MARKET', order_id: 'o1',
+                                              user_id: 'u1', price_limit: 0, price_cap: 3_000_000, quantity: 10_000_000
+                                            })
     expect(with_cap).not_to eq(base)
   end
 

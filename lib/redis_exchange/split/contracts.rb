@@ -93,8 +93,8 @@ module RedisExchange
       ].freeze
 
       def canonical_event(fields)
-        payload = EVENT_FIELDS.each_with_object({}) do |name, acc|
-          acc[name] = normalize_scalar(fields[name.to_sym] || fields[name])
+        payload = EVENT_FIELDS.to_h do |name|
+          [name, normalize_scalar(fields[name.to_sym] || fields[name])]
         end
         "ev#{EVENT_SCHEMA_VERSION}:#{JSON.generate(payload)}"
       end
@@ -106,17 +106,13 @@ module RedisExchange
       def normalize_scalar(value)
         case value
         when nil then '-'
-        when Integer then value.to_s
-        when String then value
-        when Symbol then value.to_s
+        when Integer, String, Symbol then value.to_s
         when true then '1'
         when false then '0'
         else
-          if value.respond_to?(:to_int)
-            value.to_int.to_s
-          else
-            raise ConfigurationError, "non-canonical request value: #{value.inspect}"
-          end
+          raise ConfigurationError, "non-canonical request value: #{value.inspect}" unless value.respond_to?(:to_int)
+
+          value.to_int.to_s
         end
       end
 
@@ -168,8 +164,7 @@ module RedisExchange
     # Frozen snapshot of one order request. Built once by the client and then
     # passed unchanged through every step of the protocol.
     class OrderRequest
-      attr_reader :symbol, :side, :order_type, :order_id, :user_id,
-                  :price_limit, :price_cap, :quantity, :timestamp_ms
+      attr_reader :symbol, :side, :order_type, :order_id, :user_id, :price_limit, :price_cap, :quantity, :timestamp_ms, :request_hash
 
       def initialize(symbol:, side:, order_type:, order_id:, user_id:, quantity:,
                      price_limit: 0, price_cap: 0, timestamp_ms: nil)
@@ -205,10 +200,6 @@ module RedisExchange
           price_cap: order_type == 'MARKET' ? price_cap : 0,
           quantity: quantity
         }
-      end
-
-      def request_hash
-        @request_hash
       end
 
       def to_h

@@ -63,26 +63,6 @@ module SplitSpec
       (worker || exchange.settlement_worker(symbol: symbol)).run_until_idle(max_batches: max_batches)
     end
 
-    def seed_book(symbol: Fixture::SYMBOL)
-      exchange.add_funds(user_id: 'seller', asset: Fixture::BASE, amount: btc(10))
-      exchange.add_funds(user_id: 'buyer', asset: Fixture::QUOTE, amount: usdt(100_000))
-      exchange.add_funds(user_id: 'maker-a', asset: Fixture::BASE, amount: btc(1))
-      exchange.add_funds(user_id: 'maker-b', asset: Fixture::BASE, amount: btc(1))
-    end
-
-    # Place a resting maker order and settle its (empty) match batch.
-    def rest_order(user:, side:, price:, quantity:, order_id:, symbol: Fixture::SYMBOL)
-      result = if side.to_s.upcase == 'BUY'
-                 exchange.place_limit_order(symbol: symbol, side: side, order_id: order_id, user_id: user,
-                                            price: price, quantity: quantity)
-               else
-                 exchange.place_limit_order(symbol: symbol, side: side, order_id: order_id, user_id: user,
-                                            price: price, quantity: quantity)
-               end
-      settle(symbol: symbol)
-      result
-    end
-
     def ledger_entries
       account_redis.xrange(RedisExchange::Split::Keys.account_ledger, '-', '+').map do |_id, fields|
         fields

@@ -16,11 +16,13 @@ module RedisExchange
       ].freeze
 
       attr_reader :matching, :reservation, :settlement, :configuration, :clock,
-                  :settlement_mode, :settlement_timeout_ms, :poll_interval_ms, :fault_injector
+                  :settlement_mode, :settlement_timeout_ms, :poll_interval_ms, :fault_injector,
+                  :journal, :strict_journal
 
       def initialize(matching:, reservation:, settlement:, configuration:, clock:,
                      settlement_mode: :sync, settlement_timeout_ms: 2_000,
-                     poll_interval_ms: 10, fault_injector: NullFaultInjector.new)
+                     poll_interval_ms: 10, fault_injector: NullFaultInjector.new,
+                     journal: nil, strict_journal: false)
         @matching = matching
         @reservation = reservation
         @settlement = settlement
@@ -30,6 +32,9 @@ module RedisExchange
         @settlement_timeout_ms = settlement_timeout_ms
         @poll_interval_ms = poll_interval_ms
         @fault_injector = fault_injector
+        @journal = journal
+        @strict_journal = strict_journal
+        raise ConfigurationError, 'strict journaling requires a journal' if @strict_journal && @journal.nil?
       end
 
       def submit(request)
@@ -39,22 +44,36 @@ module RedisExchange
 
         return finalize_replay(declared, request) if %w[MATCHED ABORTED].include?(declared[:state].to_s)
 
+        journaled = record_journal(:intent, "intent:#{request.order_id}",
+                                   request: request.to_h, declared_state: declared[:state])
+        return journal_failure(request) if journaled == :failed
+
         hold = reserve(declared, request, timestamp)
         return hold[:error] if hold && hold[:error]
+
+        journaled = record_journal(:hold, "hold:#{request.order_id}",
+                                   asset: hold[:asset], reserved_amount: hold[:reserved_amount])
+        return journal_failure(request) if journaled == :failed
 
         marked = mark_reserved(declared, request, hold, timestamp)
         return marked if marked.is_a?(Hash) && marked[:error]
 
         match = match(request, timestamp)
-        if match[:ok] == false
-          return abort_after_rejection(match, request, hold, timestamp)
-        end
+        return abort_after_rejection(match, request, hold, timestamp) if match[:ok] == false
+
         fault_injector.trigger(:MATCH_COMMITTED, order_id: request.order_id)
+        journaled = record_journal(:match, "match:#{match[:batch_id]}",
+                                   order_id: request.order_id, batch_id: match[:batch_id], result: result_payload(match))
+        return journal_failure(request) if journaled == :failed
+
         finalize_success(match)
       end
 
       def cancel(order_id:, user_id:, symbol:, cancel_hash:)
         timestamp = clock.now_ms
+        journaled = record_journal(:cancel_intent, "cancel:#{order_id}", user_id: user_id, symbol: symbol)
+        return { ok: false, error: Errors::RECOVERY_REQUIRED, reason: 'journal_unavailable', order_id: order_id } if journaled == :failed
+
         result = matching.cancel(
           order_id: order_id,
           user_id: user_id,
@@ -212,6 +231,14 @@ module RedisExchange
       def finalize_success(result)
         response = normalize_result(result)
         response[:settlement_status] = await_settlement(response[:batch_id])
+        journaled = record_journal(
+          :settlement_result,
+          "settlement:#{response[:order_id]}:#{response[:batch_id]}",
+          settlement_status: response[:settlement_status],
+          result: result_payload(response)
+        )
+        return journal_failure(response) if journaled == :failed
+
         response
       end
 
@@ -225,7 +252,7 @@ module RedisExchange
           state = settlement.batch_state(batch_id)
           return 'SETTLED' if state == 'COMPLETE'
 
-          recovery = recovery_state(batch_id)
+          recovery = recovery_required_for_batch?(batch_id)
           return 'RECOVERY_REQUIRED' if recovery
 
           return 'PENDING_SETTLEMENT' if clock.expired?(deadline)
@@ -234,7 +261,7 @@ module RedisExchange
         end
       end
 
-      def recovery_state(batch_id)
+      def recovery_required_for_batch?(batch_id)
         order_id = settlement.redis.hget(Keys.batch(batch_id), 'order_id')
         return false if order_id.nil? || order_id.empty?
 
@@ -253,6 +280,34 @@ module RedisExchange
 
       def normalize_error(result)
         result.transform_keys(&:to_sym)
+      end
+
+      # Strict profile: a durable journal append precedes the action it protects
+      # (intent) and follows the commits it records (hold, match, settlement).
+      def record_journal(kind, business_id, payload)
+        return :disabled unless strict_journal
+
+        fault_injector.trigger(:JOURNAL_BEFORE_APPEND, kind: kind, business_id: business_id)
+        journal.append(kind: kind, business_id: business_id, payload: payload)
+        fault_injector.trigger(:JOURNAL_AFTER_APPEND, kind: kind, business_id: business_id)
+        :ok
+      rescue StandardError
+        :failed
+      end
+
+      def journal_failure(request)
+        order_id = request.is_a?(Hash) ? request[:order_id] : request.order_id
+        {
+          ok: false,
+          error: Errors::RECOVERY_REQUIRED,
+          reason: 'journal_unavailable',
+          order_id: order_id,
+          settlement_status: 'RECOVERY_REQUIRED'
+        }
+      end
+
+      def result_payload(result)
+        result.reject { |_key, value| value.is_a?(Array) }
       end
 
       def recovery_hold_failure(error, request)

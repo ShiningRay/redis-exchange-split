@@ -115,7 +115,7 @@ RSpec.describe 'M3: LIMIT matching with simulate -> plan -> commit' do
     exchange.run_settlement_worker(symbol: 'BTCUSDT')
 
     retried = exchange.place_limit_order(symbol: 'BTCUSDT', side: 'BUY', order_id: 'idem-1',
-                                       user_id: 'buyer', price: price(30_000), quantity: qty(1))
+                                         user_id: 'buyer', price: price(30_000), quantity: qty(1))
     expect(retried[:ok]).to be(true)
     expect(retried[:request_hash]).to eq(first[:request_hash])
     expect(reserved('buyer', 'USDT')).to eq(usdt(30_000))
@@ -135,7 +135,7 @@ RSpec.describe 'M3: LIMIT matching with simulate -> plan -> commit' do
     matching_redis.del('order_tombstone:tomb-1')
 
     retried = exchange.place_limit_order(symbol: 'BTCUSDT', side: 'BUY', order_id: 'tomb-1',
-                                       user_id: 'buyer', price: price(30_000), quantity: qty(1))
+                                         user_id: 'buyer', price: price(30_000), quantity: qty(1))
     expect(retried[:ok]).to be(true)
     expect(retried[:request_hash]).to be_a(String)
     expect(available('buyer', 'USDT')).to eq(usdt(100_000))

@@ -25,7 +25,7 @@ module RedisExchange
       end
 
       # Read new entries and yield [id, fields] pairs.
-      def each
+      def each(&block)
         ensure_group!
         loop do
           reply = redis.xreadgroup(group, consumer, [stream], ['>'], count: batch_size, block: block_ms)
@@ -34,7 +34,7 @@ module RedisExchange
           entries = reply[stream] || []
           break if entries.empty?
 
-          entries.each { |id, fields| yield(id, fields) }
+          entries.each(&block)
         end
       end
 

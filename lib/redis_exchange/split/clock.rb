@@ -24,19 +24,11 @@ module RedisExchange
 
     # Deterministic clock for specs.
     class ManualClock
-      attr_reader :monotonic_now
+      attr_reader :monotonic_now, :now_ms
 
       def initialize(now_ms: 1_700_000_000_000, monotonic_now: 0.0)
         @now_ms = now_ms
         @monotonic_now = monotonic_now
-      end
-
-      def now_ms
-        @now_ms
-      end
-
-      def monotonic_now
-        @monotonic_now
       end
 
       def advance_ms(amount)

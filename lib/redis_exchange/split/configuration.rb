@@ -36,10 +36,9 @@ module RedisExchange
         quantity_scale = Integer(quantity_scale)
         raise ConfigurationError, 'price_scale must be positive' unless price_scale.positive?
         raise ConfigurationError, 'quantity_scale must be positive' unless quantity_scale.positive?
+
         [maker_fee_bps, taker_fee_bps].each do |bps|
-          unless (0..10_000).cover?(Integer(bps))
-            raise ConfigurationError, 'fee bps must be between 0 and 10000'
-          end
+          raise ConfigurationError, 'fee bps must be between 0 and 10000' unless (0..10_000).cover?(Integer(bps))
         end
 
         status = status.to_s.upcase
@@ -47,9 +46,7 @@ module RedisExchange
 
         base_scale = matching.hget(Keys.asset(base_asset), 'balance_scale')
         quote_scale = matching.hget(Keys.asset(quote_asset), 'balance_scale')
-        if base_scale.nil? || quote_scale.nil?
-          raise ConfigurationError, 'seed assets before seeding the market'
-        end
+        raise ConfigurationError, 'seed assets before seeding the market' if base_scale.nil? || quote_scale.nil?
         unless divisible?(Integer(base_scale), quantity_scale) && divisible?(Integer(quote_scale), price_scale)
           raise ConfigurationError, 'asset balance scales must be exact multiples of the market scales'
         end
@@ -97,6 +94,20 @@ module RedisExchange
 
         matching.hset(Keys.user_fees(user_id), mapping)
         { ok: true, user_id: user_id }.merge(mapping.transform_keys(&:to_sym))
+      end
+
+      def set_market_fees(symbol:, maker_fee_bps:, taker_fee_bps:)
+        [maker_fee_bps, taker_fee_bps].each do |bps|
+          raise ConfigurationError, 'fee bps must be between 0 and 10000' unless (0..10_000).cover?(Integer(bps))
+        end
+        version = matching.incr(Keys.config_version(symbol))
+        matching.hset(Keys.market(symbol),
+                      'maker_fee_bps' => Integer(maker_fee_bps),
+                      'taker_fee_bps' => Integer(taker_fee_bps),
+                      'config_version' => version)
+        account.hset(Keys.market_config(symbol), 'config_version', version)
+        { ok: true, symbol: symbol, maker_fee_bps: Integer(maker_fee_bps),
+          taker_fee_bps: Integer(taker_fee_bps), config_version: version }
       end
 
       def set_market_status(symbol:, status:)

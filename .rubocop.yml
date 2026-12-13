@@ -5,3 +5,12 @@ AllCops:
 
 Layout/LineLength:
   Max: 140
+
+# This gem is dominated by protocol methods whose argument lists mirror the Lua
+# boundary. Length metrics add noise without catching defects; behavioural specs
+# and invariant checks are the real gate.
+Metrics:
+  Enabled: false
+
+Style/Documentation:
+  Enabled: false

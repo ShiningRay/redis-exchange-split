@@ -14,8 +14,11 @@ module RedisExchange
     # skipped: it stays pending and blocks the partition, because later events for
     # the same hold must not overtake it.
     class SettlementWorker
-      RetryableError = Class.new(StandardError)
-      FatalError = Class.new(StandardError)
+      class RetryableError < StandardError
+      end
+
+      class FatalError < StandardError
+      end
 
       ORPHANED_ERRORS = %w[
         SETTLEMENT_PAYLOAD_MISMATCH
@@ -29,11 +32,12 @@ module RedisExchange
       ].freeze
 
       attr_reader :account, :matching, :symbol, :group, :consumer, :journal, :clock,
-                  :batch_size, :claim_idle_ms
+                  :batch_size, :claim_idle_ms, :fault_injector, :logger
 
       def initialize(account:, matching:, symbol:, group: 'split-settlement', consumer: 'worker-1',
                      journal: nil, clock: Clock.new, batch_size: 32,
-                     claim_idle_ms: 30_000, on_error: nil)
+                     claim_idle_ms: 30_000, on_error: nil, fault_injector: NullFaultInjector.new,
+                     logger: nil)
         @account = account
         @matching = matching
         @symbol = symbol
@@ -44,6 +48,18 @@ module RedisExchange
         @batch_size = batch_size
         @claim_idle_ms = claim_idle_ms
         @on_error = on_error
+        @fault_injector = fault_injector
+        @logger = logger
+        @stopped = false
+      end
+
+      # Graceful shutdown: the current entry always finishes, then the loop exits.
+      def stop!
+        @stopped = true
+      end
+
+      def stopped?
+        @stopped
       end
 
       def stream_key
@@ -62,19 +78,18 @@ module RedisExchange
         ensure_group!
         stats = { processed: 0, acked: 0, failed: 0, batches: 0 }
         max_batches.times do
+          break if stopped?
+
           entries = fetch_own_pending
           entries = claim_abandoned if entries.empty?
           entries = fetch_new if entries.empty?
           break if entries.empty?
 
+          fault_injector.trigger(:OUTBOX_READ, symbol: symbol, count: entries.length)
           stats[:batches] += 1
           entries.each do |id, fields|
             outcome = process_entry(id, fields)
-            case outcome
-            when :ok
-              stats[:processed] += 1
-              stats[:acked] += 1
-            when :duplicate
+            if %i[ok duplicate].include?(outcome)
               stats[:processed] += 1
               stats[:acked] += 1
             else
@@ -92,7 +107,9 @@ module RedisExchange
         payload = fields['payload']
         raise FatalError, 'outbox entry without payload' if payload.nil? || payload.empty?
 
+        fault_injector.trigger(:SETTLEMENT_BEFORE_CALL, symbol: symbol, entry_id: entry_id)
         result = settlement_service.settle(payload)
+        fault_injector.trigger(:SETTLEMENT_COMMITTED, symbol: symbol, entry_id: entry_id, result: result)
         if result[:ok] == false
           handle_business_error(result, entry_id)
           return result[:error].to_s == 'SETTLEMENT_PAYLOAD_MISMATCH' ? :fatal : :retry
@@ -145,14 +162,18 @@ module RedisExchange
       def finalize_commit(entry_id, result, payload)
         event_seq = Integer(result[:event_seq])
         persist_journal(entry_id, payload, result)
+        fault_injector.trigger(:ACK_BEFORE_CALL, symbol: symbol, entry_id: entry_id)
         matching.xack(stream_key, group, entry_id)
+        fault_injector.trigger(:ACK_COMMITTED, symbol: symbol, entry_id: entry_id)
         advance_ack_watermark(event_seq)
+        logger&.info('settled', symbol: symbol, event_id: result[:event_id], replayed: result[:replayed])
         result[:replayed] ? :duplicate : :ok
       end
 
       def persist_journal(entry_id, payload, result)
         return unless journal
 
+        fault_injector.trigger(:JOURNAL_BEFORE_APPEND, symbol: symbol, entry_id: entry_id)
         journal.append(
           kind: 'settlement',
           business_id: result[:event_id],
@@ -160,6 +181,7 @@ module RedisExchange
           payload: payload,
           result: result
         )
+        fault_injector.trigger(:JOURNAL_AFTER_APPEND, symbol: symbol, entry_id: entry_id)
       end
 
       def advance_ack_watermark(event_seq)
@@ -169,6 +191,7 @@ module RedisExchange
 
       def handle_business_error(result, entry_id)
         code = result[:error].to_s
+        logger&.warn('settlement_failed', symbol: symbol, entry_id: entry_id, error: code)
         if ORPHANED_ERRORS.include?(code)
           settlement_service.mark_recovery_required(
             symbol: symbol,

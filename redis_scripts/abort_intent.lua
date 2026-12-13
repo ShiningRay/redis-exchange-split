@@ -66,7 +66,12 @@ end
 local symbol = redis.call('HGET', intent_key, 'symbol')
 local intent_epoch = redis.call('HGET', intent_key, 'epoch') or redis.call('GET', epoch_key) or '1'
 local current_epoch = redis.call('GET', epoch_key)
--- A declared intent may be aborted even during an epoch change: it never matched.
+-- An unmatched intent may always be aborted, including after an epoch change.
+-- Its release event is authored under the live epoch so the account side can
+-- apply it; the old epoch can no longer settle or match anything.
+if current_epoch and intent_epoch and current_epoch ~= intent_epoch then
+  intent_epoch = current_epoch
+end
 local batch_id = ''
 local event_count = 0
 local events = {}

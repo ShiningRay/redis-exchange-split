@@ -17,7 +17,7 @@ module RedisExchange
       end
 
       def sha_for(redis)
-        @sha ||= redis.script(:load, source)
+        @sha_for ||= redis.script(:load, source)
       end
 
       # Execute and return the raw Lua reply.
@@ -54,6 +54,7 @@ module RedisExchange
         reserve_hold.lua
         settle_event.lua
         wallet_op.lua
+        release_hold.lua
       ].freeze
 
       def self.script_path(name)

@@ -87,11 +87,11 @@ module RedisExchange
         redis.hincrby(Keys.recovery_required, symbol, 1)
         redis.hset(Keys.recovery_required, "#{symbol}:reason", reason.to_s)
         redis.hset(Keys.recovery_required, "#{symbol}:event_id", event_id.to_s) if event_id
-        if event_id
-          order_id = nil
-          order_id = redis.hget(Keys.settlement(event_id), 'order_id')
-          redis.hset(Keys.order_settlement(order_id), 'state', 'RECOVERY_REQUIRED') if order_id && order_id != ''
-        end
+        return unless event_id
+
+        nil
+        order_id = redis.hget(Keys.settlement(event_id), 'order_id')
+        redis.hset(Keys.order_settlement(order_id), 'state', 'RECOVERY_REQUIRED') if order_id && order_id != ''
       end
 
       def recovery_required_count(symbol)

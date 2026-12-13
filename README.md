@@ -10,7 +10,7 @@ The project uses:
 - account-side atomic, idempotent settlement of balances, holds, fees, and ledger entries;
 - a dedicated pending-first settlement worker and explicit recovery states.
 
-> **Status:** work in progress. LIMIT matching, account holds, atomic settlement, cancellation, and safe outbox GC are implemented and covered by real two-Redis integration tests. MARKET orders, strict journaling, reconciliation, migration, and the release gates are not complete. Do not use this repository for real funds.
+> **Status:** work in progress. LIMIT and MARKET matching, account holds, atomic settlement, cancellation, the settlement worker, epoch fencing, recovery arbitration, safe outbox GC, strict PostgreSQL journaling, reconciliation, and legacy migration rehearsal are implemented and covered by real two-Redis integration tests. Differential tests, benchmarks, CI release gates, and the remaining M7 work are not complete. Do not use this repository for real funds.
 
 ## Design Documents
 
@@ -39,14 +39,20 @@ The original gem is intended for differential/contract testing only, not as a ru
   FIFO queues, partial fills, receive-side fees, dust release, and resting orders;
 - idempotent `reserve_hold.lua` and `settle_event.lua` with payload hashes, per-hold
   sequences, batch progress, and contiguous settled/ACK watermarks;
+- MARKET SELL and capped MARKET BUY with all-or-nothing liquidity semantics;
 - cancellation serialized against matching;
+- epoch fencing, recovery arbitration, and `RECOVERY_REQUIRED` halts;
 - outbox GC that requires both the archive and ACK watermarks;
+- reconciliation at a declared watermark and legacy migration rehearsal tooling;
+- an optional strict PostgreSQL journal with idempotent append;
 - real-Redis specs covering B01, B02, B04, B05, B06, B07, B08, B09, B10, B11, B12,
   plus duplicate delivery, payload mismatch, and out-of-order rejection.
 
 ## Development
 
-Ruby >= 3.2 and Redis >= 6.2 are planned targets. The current scaffold has no Redis integration tests yet.
+Ruby >= 3.2 and Redis >= 6.2 are required. Integration specs use two disposable
+Redis databases (default `/14` and `/15`), and strict-journal specs use a local
+PostgreSQL database (`SPLIT_TEST_PG_URL`, default `postgres:///redis_exchange_split_test`).
 
 ```bash
 bundle install
@@ -54,6 +60,8 @@ bundle exec rspec
 bundle exec rubocop
 gem build redis-exchange-split.gemspec
 ```
+
+Operational procedures live in [docs/runbook.md](docs/runbook.md).
 
 ## License
 

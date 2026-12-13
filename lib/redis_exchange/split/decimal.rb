@@ -22,7 +22,7 @@ module RedisExchange
         sign = match[1] == '-' ? -1 : 1
         whole = match[2].to_i
         fraction = match[3].to_s
-        numerator = (whole * 10**fraction.length) + fraction.to_i
+        numerator = (whole * (10**fraction.length)) + fraction.to_i
         denominator = 10**fraction.length
         sign * truncate_division(numerator * factor, denominator)
       end
@@ -47,16 +47,13 @@ module RedisExchange
           formatted = format('%.15f', value).sub(/0+\z/, '')
           formatted.end_with?('.') ? "#{formatted}0" : formatted
         else
-          value.to_s
+          raise ConfigurationError, "unsupported decimal value: #{value.inspect}"
         end
       end
 
       def truncate_division(numerator, denominator)
-        quotient = numerator.div(denominator)
-        remainder = numerator % denominator
-        # Ruby's Integer#div already floors, so this is informational only.
-        quotient += 0 if remainder.zero?
-        quotient
+        # Ruby's Integer#div already floors, matching Lua's math.floor.
+        numerator.div(denominator)
       end
     end
   end

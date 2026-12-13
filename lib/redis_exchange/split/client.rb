@@ -16,7 +16,8 @@ module RedisExchange
       def initialize(matching_redis:, account_redis:, settlement_mode: :sync,
                      settlement_timeout_ms: 2_000, poll_interval_ms: 10,
                      clock: Clock.new, fault_injector: NullFaultInjector.new,
-                     journal: nil)
+                     journal: nil, max_unsettled_outbox_length: nil,
+                     max_unsettled_age_ms: nil, strict_journal: false)
         @matching = matching_redis
         @account = account_redis
         @matching_scripts = ScriptRegistry.new
@@ -24,12 +25,15 @@ module RedisExchange
         @clock = clock
         @fault_injector = fault_injector
         @journal = journal
+        @strict_journal = strict_journal
 
         mode = settlement_mode.to_sym
         raise ConfigurationError, "unknown settlement_mode: #{mode}" unless SETTLEMENT_MODES.include?(mode)
 
         @settlement_mode = mode
         @settlement_timeout_ms = settlement_timeout_ms
+        @max_unsettled_outbox_length = max_unsettled_outbox_length
+        @max_unsettled_age_ms = max_unsettled_age_ms
 
         @configuration = Configuration.new(
           matching: @matching, account: @account, scripts: @account_scripts, clock: @clock
@@ -46,7 +50,9 @@ module RedisExchange
           settlement_mode: @settlement_mode,
           settlement_timeout_ms: @settlement_timeout_ms,
           poll_interval_ms: poll_interval_ms,
-          fault_injector: @fault_injector
+          fault_injector: @fault_injector,
+          journal: @journal,
+          strict_journal: @strict_journal
         )
       end
 
@@ -70,6 +76,15 @@ module RedisExchange
 
       def set_market_status(symbol:, status:)
         configuration.set_market_status(symbol: symbol, status: status)
+      end
+
+      def set_market_fees(symbol:, maker_fee_bps:, taker_fee_bps:)
+        configuration.set_market_fees(symbol: symbol, maker_fee_bps: maker_fee_bps,
+                                      taker_fee_bps: taker_fee_bps)
+      end
+
+      def market_exist?(symbol)
+        matching.exists?(Keys.market(symbol))
       end
 
       def set_user_fees(user_id:, maker_fee_bps: nil, taker_fee_bps: nil)
@@ -130,6 +145,9 @@ module RedisExchange
         raise ConfigurationError, 'side must be BUY or SELL' unless Contracts::SIDES.include?(request.side)
         raise ConfigurationError, 'order_type must be LIMIT or MARKET' unless Contracts::ORDER_TYPES.include?(request.order_type)
 
+        throttled = backpressure_response(request.symbol)
+        return throttled if throttled
+
         coordinator.submit(request)
       end
 
@@ -140,7 +158,7 @@ module RedisExchange
         target_id = target_id.to_s
         intent = matching_engine.intent(target_id)
         order = matching_engine.order(target_id)
-        symbol = order && order[:symbol] || intent && intent[:symbol]
+        symbol = (order && order[:symbol]) || (intent && intent[:symbol])
         return { error: Errors::UNKNOWN_ORDER } if symbol.nil? || symbol.empty?
 
         owner = user_id&.to_s
@@ -165,7 +183,7 @@ module RedisExchange
       def active_orders(user_id:, symbol:, page: 1, per_page: 50, direction: :desc)
         index = Keys.user_orders(user_id, symbol)
         total = matching.zcard(index)
-        per_page = [[per_page.to_i, 1].max, 500].min
+        per_page = per_page.to_i.clamp(1, 500)
         page = [page.to_i, 1].max
         offset = (page - 1) * per_page
         ids = if direction.to_sym == :desc
@@ -176,6 +194,51 @@ module RedisExchange
 
         orders = ids.filter_map { |id| matching_engine.order(id) }
         { page: page, per_page: per_page, total: total, orders: orders }
+      end
+
+      # Legacy maintenance APIs that cannot be safe in split mode are rejected
+      # explicitly instead of silently doing the wrong thing on one side.
+      def set_balance(**_kwargs)
+        { error: Errors::UNSUPPORTED_IN_SPLIT_MODE,
+          details: 'direct balance mutation is unsupported; use add_funds/sub_funds or the migration tool' }
+      end
+
+      def audit_user_balances(**_kwargs)
+        { error: Errors::UNSUPPORTED_IN_SPLIT_MODE,
+          details: 'single-Redis audit/fix is forbidden in split mode; use reconciliation_service' }
+      end
+
+      def fees(asset:, auto_scale: false)
+        total = (account.hget(Keys.fees(asset), 'total') || 0).to_i
+        total = Decimal.unscale(total, configuration.asset_config(asset)[:balance_scale]) if auto_scale
+        { asset: asset, total: total }
+      end
+
+      def fees_total(asset:, auto_scale: false)
+        fees(asset: asset, auto_scale: auto_scale)[:total]
+      end
+
+      def all_orders(user_id:)
+        order_ids = matching.keys("user_orders:#{user_id}:*").flat_map do |index_key|
+          matching.zrange(index_key, 0, -1)
+        end
+        order_ids.filter_map { |id| matching_engine.order(id) }
+      end
+
+      def market_active_orders(symbol)
+        ids = %w[BUY SELL].flat_map do |side|
+          matching.zrange(Keys.book(symbol, side), 0, -1).flat_map do |price_member|
+            matching.lrange(Keys.queue(symbol, side, price_member), 0, -1)
+          end
+        end
+        ids.uniq.filter_map { |id| matching_engine.order(id) }
+      end
+
+      def cancel_all_orders(user_id, return_results: true)
+        results = all_orders(user_id: user_id).map { |order| cancel_order(order_id: order[:order_id]) }
+        return nil unless return_results
+
+        results
       end
 
       def order_book(symbol, limit: nil, depth: nil)
@@ -211,9 +274,7 @@ module RedisExchange
           result[:available] = configuration.unscale_asset_amount(asset, snapshot[:available])
           result[:reserved] = configuration.unscale_asset_amount(asset, snapshot[:reserved])
         end
-        if include_ledger_seq
-          result[:ledger_seq] = (account.get(Keys.ledger_seq(user_id, asset)) || 0).to_i
-        end
+        result[:ledger_seq] = (account.get(Keys.ledger_seq(user_id, asset)) || 0).to_i if include_ledger_seq
         result
       end
 
@@ -284,7 +345,8 @@ module RedisExchange
       end
 
       def settlement_worker(symbol:, group: 'split-settlement', consumer: 'worker-1',
-                            batch_size: 32, claim_idle_ms: 30_000, journal: nil, on_error: nil)
+                            batch_size: 32, claim_idle_ms: 30_000, journal: nil, on_error: nil,
+                            fault_injector: nil, logger: nil)
         SettlementWorker.new(
           account: account,
           matching: matching,
@@ -295,20 +357,47 @@ module RedisExchange
           clock: clock,
           batch_size: batch_size,
           claim_idle_ms: claim_idle_ms,
-          on_error: on_error
+          on_error: on_error,
+          fault_injector: fault_injector || @fault_injector,
+          logger: logger
         )
       end
 
-      def run_settlement_worker(symbol:, max_batches: 100, **options)
-        settlement_worker(symbol: symbol, **options).run_until_idle(max_batches: max_batches)
+      def run_settlement_worker(symbol:, max_batches: 100, **)
+        settlement_worker(symbol: symbol, **).run_until_idle(max_batches: max_batches)
       end
 
       def outbox_gc(symbol)
         OutboxGC.new(matching: matching, symbol: symbol)
       end
 
+      def recovery_manager
+        @recovery_manager ||= RecoveryManager.new(
+          matching: matching,
+          account: account,
+          matching_engine: matching_engine,
+          reservation: reservation,
+          settlement: settlement,
+          configuration: configuration,
+          clock: clock,
+          journal: @journal
+        )
+      end
+
       def metrics(symbol)
         Metrics.new(matching: matching, account: account, clock: clock).snapshot(symbol)
+      end
+
+      def reconciliation_service
+        ReconciliationService.new(matching: matching, account: account, clock: clock)
+      end
+
+      def reconcile(symbol)
+        reconciliation_service.run(symbol)
+      end
+
+      def legacy_migration
+        LegacyMigration.new(matching: matching, account: account, clock: clock)
       end
 
       # --------------------------------------------------------------- consumers
@@ -353,7 +442,35 @@ module RedisExchange
         StreamConsumer.new(redis: account, stream: stream_key, group: group, consumer: consumer)
       end
 
+      def backpressure?(symbol)
+        !backpressure_response(symbol).nil?
+      end
+
       private
+
+      # Outbox pressure slows new intents; it never trims unsettled work.
+      def backpressure_response(symbol)
+        return nil unless @max_unsettled_outbox_length || @max_unsettled_age_ms
+
+        snapshot = Metrics.new(matching: matching, account: account, clock: clock).snapshot(symbol)
+        if @max_unsettled_outbox_length && snapshot[:unsettled_count] > @max_unsettled_outbox_length
+          return {
+            error: Errors::BACKPRESSURE,
+            reason: 'outbox_length',
+            outbox_length: snapshot[:unsettled_count],
+            limit: @max_unsettled_outbox_length
+          }
+        end
+        if @max_unsettled_age_ms && snapshot[:oldest_unsettled_age_ms] > @max_unsettled_age_ms
+          return {
+            error: Errors::BACKPRESSURE,
+            reason: 'outbox_age',
+            oldest_unsettled_age_ms: snapshot[:oldest_unsettled_age_ms],
+            limit: @max_unsettled_age_ms
+          }
+        end
+        nil
+      end
 
       def fetch_side(symbol, side, descending:, limit: nil)
         book_key = Keys.book(symbol, side)

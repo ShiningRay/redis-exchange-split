@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ['3.4', '4.0']
+    services:
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      SPLIT_TEST_MATCHING_URL: redis://127.0.0.1:6379/14
+      SPLIT_TEST_ACCOUNT_URL: redis://127.0.0.1:6379/15
+      SPLIT_TEST_PG_URL: postgres://postgres:postgres@127.0.0.1:5432/redis_exchange_split_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
+      - name: Checkout redis-exchange for differential specs
+        run: git clone --depth 1 https://github.com/ShiningRay/redis-exchange.git "$(dirname "$GITHUB_WORKSPACE")/redis-exchange"
+      - name: Specs (two Redis + PostgreSQL journal)
+        run: bundle exec rspec
+      - name: Lint
+        run: bundle exec rubocop
+      - name: Build gem
+        run: gem build redis-exchange-split.gemspec
