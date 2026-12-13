@@ -16,15 +16,9 @@ Gem::Specification.new do |spec|
   spec.metadata['rubygems_mfa_required'] = 'true'
 
   spec.files = Dir.chdir(File.expand_path(__dir__)) do
-    Dir['lib/**/*.rb'] + Dir['redis_scripts/*.lua'] + [
+    Dir['lib/**/*.rb'] + Dir['redis_scripts/*.lua'] + Dir['docs/*.md'] + [
       'README.md',
       'LICENSE',
-      'docs/proposal.md',
-      'docs/architecture.md',
-      'docs/implementation-plan.md',
-      'docs/failure-matrix.md',
-      'docs/test-scenarios.md',
-      'docs/runbook.md',
       'CHANGELOG.md'
     ]
   end

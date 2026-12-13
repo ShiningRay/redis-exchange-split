@@ -44,7 +44,7 @@ The original gem is intended for differential/contract testing only, not as a ru
 - epoch fencing, recovery arbitration, and `RECOVERY_REQUIRED` halts;
 - outbox GC that requires both the archive and ACK watermarks;
 - reconciliation at a declared watermark and legacy migration rehearsal tooling;
-- an optional strict PostgreSQL journal with idempotent append;
+- an optional strict PostgreSQL journal with idempotent append, outbox restore, and account checkpoint restore;
 - real-Redis specs covering B01, B02, B04, B05, B06, B07, B08, B09, B10, B11, B12,
   plus duplicate delivery, payload mismatch, and out-of-order rejection.
 

@@ -98,6 +98,30 @@ Before replaying a journal checkpoint over a live account, call
 `recovery_manager.replay_decision(symbol, business_id: ...)`. A `false` answer means
 the account has advanced past the checkpoint and must be restored coherently first.
 
+## 6b. Strict Account Checkpoint Restore
+
+Use when the account domain lost state while the matching outbox/journal survived.
+
+```ruby
+id = client.checkpoint_service.capture('BTCUSDT')          # take while quiescent
+client.checkpoint_service.restore_account!('BTCUSDT', id)  # refuses if account is newer
+client.run_settlement_worker(symbol: 'BTCUSDT', journal: journal)
+```
+
+The restore:
+
+1. deletes the current account keys and writes the captured balances, holds,
+   settlement records, fees, watermarks, and epochs;
+2. replays journaled hold reservations created after the checkpoint;
+3. appends one ledger marker per restored balance so post-balance checks match;
+4. rewinds the settlement consumer group to the checkpoint event and replays the
+   persistent outbox.
+
+It refuses with `replay_targets_newer_account_state` unless the account is at or
+behind the checkpoint (or the operator passes `force: true` after quiescing
+writers). A checkpoint covers the whole account domain, not one symbol, and does not
+journal external deposits/withdrawals made after it.
+
 ## 7. Outbox Archival and GC
 
 1. Archive the stream entries outside Redis.

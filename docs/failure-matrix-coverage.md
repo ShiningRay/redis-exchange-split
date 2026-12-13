@@ -25,9 +25,9 @@ production failover drill has been performed.
 | F16 | `spec/integration/account_spec.rb` payload mismatch | Covered |
 | F17 | `spec/integration/reconciliation_spec.rb` pending watermark | Covered |
 | F18 | `spec/integration/restart_durability_spec.rb` R01 + `strict_recovery_spec.rb` journal restore | Covered (baseline halt, strict outbox restore) |
-| F19 | `spec/integration/restart_durability_spec.rb` R02, `strict_recovery_spec.rb` hold loss | Baseline covered; strict account checkpoint restore is **not implemented** |
-| F20 | `spec/integration/strict_recovery_spec.rb` settlement loss | Baseline halt covered; strict replay-after-restore is **not implemented** |
-| F21 | `spec/integration/strict_recovery_spec.rb` orphan settlement | Baseline detection covered; strict match rebuild is **not implemented** |
+| F19 | `restart_durability_spec.rb` R02, `checkpoint_recovery_spec.rb`, `strict_recovery_spec.rb` hold loss | Covered (strict account checkpoint restore + hold replay) |
+| F20 | `checkpoint_recovery_spec.rb`, `strict_recovery_spec.rb` settlement loss | Covered (restore + rewind + replay) |
+| F21 | `spec/integration/strict_recovery_spec.rb` orphan settlement | Baseline detection covered; automatic matching book rebuild is **not implemented** |
 | F22 | `spec/integration/epoch_recovery_spec.rb` R05 | Fencing covered; real dual-primary split brain not drilled |
 | F23 | `spec/integration/strict_journal_spec.rb` | Covered |
 | F24 | `spec/integration/limit_matching_spec.rb` B04/F25, differential specs | Covered |
@@ -40,8 +40,7 @@ production failover drill has been performed.
 
 ## Open Items For the Strict Profile
 
-- Account checkpoint capture/restore and replay of journal batches after restore.
-- Matching-side book/intent rebuild from journal evidence.
+- Matching-side book/intent rebuild from journal evidence (account checkpoint restore is implemented).
 - A real dual-primary split-brain drill.
 
 These are the remaining blockers for the "no open correctness failure" release gate.

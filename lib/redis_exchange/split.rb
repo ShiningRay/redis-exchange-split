@@ -21,6 +21,7 @@ require_relative 'split/stream_consumer'
 require_relative 'split/outbox_gc'
 require_relative 'split/reconciliation_service'
 require_relative 'split/legacy_migration'
+require_relative 'split/checkpoint_service'
 require_relative 'split/reference_matcher'
 require_relative 'split/client'
 

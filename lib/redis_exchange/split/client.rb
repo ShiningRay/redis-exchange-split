@@ -400,6 +400,12 @@ module RedisExchange
         LegacyMigration.new(matching: matching, account: account, clock: clock)
       end
 
+      def checkpoint_service
+        @checkpoint_service ||= CheckpointService.new(
+          matching: matching, account: account, journal: @journal, clock: clock
+        )
+      end
+
       # --------------------------------------------------------------- consumers
 
       def trade_consumer(symbol:, group:, consumer:)
