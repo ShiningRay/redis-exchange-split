@@ -43,6 +43,8 @@ jobs:
           bundler-cache: true
       - name: Checkout redis-exchange for differential specs
         run: git clone --depth 1 https://github.com/ShiningRay/redis-exchange.git "$(dirname "$GITHUB_WORKSPACE")/redis-exchange"
+      - name: Install redis-server for restart drills
+        run: sudo apt-get update && sudo apt-get install -y redis-server
       - name: Specs (two Redis + PostgreSQL journal)
         run: bundle exec rspec
       - name: Lint
