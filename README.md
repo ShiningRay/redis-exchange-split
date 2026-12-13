@@ -1,6 +1,6 @@
 # redis-exchange-split
 
-`redis-exchange-split` is a planned Ruby gem for running order matching and account balances in two separate Redis instances without pretending that those instances form one atomic transaction.
+`redis-exchange-split` is a Ruby gem for running order matching and account balances in two separate Redis instances without pretending that those instances form one atomic transaction.
 
 The project uses:
 
@@ -10,7 +10,7 @@ The project uses:
 - account-side atomic, idempotent settlement of balances, holds, fees, and ledger entries;
 - a dedicated pending-first settlement worker and explicit recovery states.
 
-> **Status:** work in progress. LIMIT and MARKET matching, account holds, atomic settlement, cancellation, the settlement worker, epoch fencing, recovery arbitration, safe outbox GC, strict PostgreSQL journaling, reconciliation, and legacy migration rehearsal are implemented and covered by real two-Redis integration tests. Differential tests, benchmarks, CI release gates, and the remaining M7 work are not complete. Do not use this repository for real funds.
+> **Status:** pre-release. LIMIT and MARKET matching, account holds, atomic settlement, cancellation, the settlement worker, epoch fencing, recovery arbitration, safe outbox GC, strict PostgreSQL journaling, reconciliation, and legacy migration rehearsal are implemented and covered by real two-Redis integration, differential, soak, and process-restart specs. CI runs on Ruby 3.4 and 4.0. Do not use this repository for real funds; the remaining deployment review items are listed in `docs/release-checklist.md`.
 
 ## Design Documents
 
