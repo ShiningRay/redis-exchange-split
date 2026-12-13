@@ -8,7 +8,7 @@ module RedisExchange
     # strict cross-instance journal, so strict mode requires an implementation
     # whose append is durable before the caller acknowledges success.
     class Journal
-      Record = Struct.new(:kind, :business_id, :stream_id, :payload, :result, :created_at, keyword_init: true)
+      Record = Struct.new(:kind, :business_id, :stream_id, :payload, :result, :created_at, :id, keyword_init: true)
 
       def append(kind:, business_id:, stream_id: nil, payload: nil, result: nil)
         raise NotImplementedError, "#{self.class} must implement #append"
@@ -45,7 +45,8 @@ module RedisExchange
           stream_id: stream_id,
           payload: payload,
           result: result,
-          created_at: @clock.now_ms
+          created_at: @clock.now_ms,
+          id: @records.length + 1
         )
         @records << record
         @by_business_id[business_id] = record
@@ -62,6 +63,14 @@ module RedisExchange
 
       def size
         @records.length
+      end
+
+      def last_id
+        @records.length
+      end
+
+      def records_after(id = 0, limit: 1_000)
+        @records.select { |record| record.id > Integer(id) }.first(limit)
       end
 
       def clear!

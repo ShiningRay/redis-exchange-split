@@ -6,8 +6,8 @@ deployment has been reviewed for real funds.
 
 | Gate | Status | Evidence |
 | --- | --- | --- |
-| No open correctness failure in `docs/failure-matrix.md` | Partial | Protocol/crash rows F01-F17 and F24-F30 are covered. F18/F19/F20/F22/F23 are covered, including strict account checkpoint restore and replay. F21 remains open: automatic matching book rebuild is not implemented. See `docs/failure-matrix-coverage.md`. |
-| Every P0 scenario implemented and green at its milestone | Yes | 120 examples; C02/C05/C06, D02-D10, O01-O08, R01-R07 have explicit green coverage. R08 is P1 and remains manual. |
+| No open correctness failure in `docs/failure-matrix.md` | Yes | Every row F01-F30 has automated coverage, including epoch fencing, real process restart/data loss, strict account checkpoint restore, and ordered matching rebuild. A live dual-primary drill and post-checkpoint external wallet mutations remain deployment review items. See `docs/failure-matrix-coverage.md`. |
+| Every P0 scenario implemented and green at its milestone | Yes | 121 examples; C02/C05/C06, D02-D10, O01-O08, R01-R07 have explicit green coverage. R08 is P1 and remains manual. |
 | No red, skipped, or silently excluded recovery test | Yes | `bundle exec rspec`; no `skip`/`pending` in the suite. |
 | No negative balances, duplicate ledger effects, unexplained holds, or unsafe GC in soak | Yes | `spec/differential/soak_spec.rb`, `spec/integration/outbox_gc_spec.rb`. |
 | Legacy differential results match for supported behaviour | Yes | `spec/differential/legacy_comparison_spec.rb` (requires sibling checkout). |

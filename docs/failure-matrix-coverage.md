@@ -27,7 +27,7 @@ production failover drill has been performed.
 | F18 | `spec/integration/restart_durability_spec.rb` R01 + `strict_recovery_spec.rb` journal restore | Covered (baseline halt, strict outbox restore) |
 | F19 | `restart_durability_spec.rb` R02, `checkpoint_recovery_spec.rb`, `strict_recovery_spec.rb` hold loss | Covered (strict account checkpoint restore + hold replay) |
 | F20 | `checkpoint_recovery_spec.rb`, `strict_recovery_spec.rb` settlement loss | Covered (restore + rewind + replay) |
-| F21 | `spec/integration/strict_recovery_spec.rb` orphan settlement | Baseline detection covered; automatic matching book rebuild is **not implemented** |
+| F21 | `checkpoint_recovery_spec.rb` F21, `strict_recovery_spec.rb` orphan settlement | Covered (checkpoint restore + ordered journal command replay) |
 | F22 | `spec/integration/epoch_recovery_spec.rb` R05 | Fencing covered; real dual-primary split brain not drilled |
 | F23 | `spec/integration/strict_journal_spec.rb` | Covered |
 | F24 | `spec/integration/limit_matching_spec.rb` B04/F25, differential specs | Covered |
@@ -40,7 +40,11 @@ production failover drill has been performed.
 
 ## Open Items For the Strict Profile
 
-- Matching-side book/intent rebuild from journal evidence (account checkpoint restore is implemented).
-- A real dual-primary split-brain drill.
+- A live dual-primary split-brain drill. Fencing is covered by automated tests; the
+  drill itself is an operational exercise.
+- External deposits/withdrawals made after a checkpoint are not journaled and are
+  lost by a full checkpoint restore. Quiesce external balance mutations before
+  capturing a checkpoint, or re-apply them manually.
 
-These are the remaining blockers for the "no open correctness failure" release gate.
+No failure-matrix row is open in automated coverage. These two items are deployment
+review prerequisites, not protocol bugs.

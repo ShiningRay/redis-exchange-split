@@ -4,18 +4,16 @@ require 'json'
 
 module RedisExchange
   module Split
-    # Captures and restores a coherent account-side checkpoint for the strict
-    # profile.
+    # Captures and restores coherent checkpoints for the strict profile.
     #
-    # Scope: the whole account domain (all symbols), because balances, holds, and
-    # settlement records are shared across symbols. Capture is idempotent per
-    # (symbol, settled_seq).
+    # Two recovery modes:
+    #   restore_account!       account-domain loss; matching outbox stays intact.
+    #   restore_all_and_replay! matching-domain loss; both domains are restored from
+    #                           the checkpoint and every post-checkpoint order
+    #                           command is replayed from the journal in order.
     #
-    # Restore deletes current account keys matching the captured patterns, writes
-    # the checkpoint values, appends one ledger marker per captured balance so
-    # post-balance checks remain coherent, and rewinds the matching-side consumer
-    # group to the checkpoint event. The worker then replays every later event from
-    # the persistent outbox.
+    # A checkpoint covers the whole domain in scope (not one symbol), because
+    # balances, holds, books, and intents are shared.
     class CheckpointService
       ACCOUNT_PATTERNS = %w[
         balance:*
@@ -30,6 +28,38 @@ module RedisExchange
         ledger_seq:*
         fees:*
         split:recovery_required
+      ].freeze
+
+      MATCHING_PATTERNS = %w[
+        market:*
+        asset:*
+        user_fees:*
+        book:*
+        queue:*
+        volume:*
+        order:*
+        order_tombstone:*
+        seq:*
+        ticker:*
+        user_orders:*
+        split:intent:*
+        split:epoch:*
+        split:config_version:*
+        split:batch_seq:*
+        split:outbox_seq:*
+        split:ack_seq:*
+        split:archived_seq:*
+        split:hold_seq:*
+        split:cancel:*
+      ].freeze
+
+      # Projections and transport state are rebuilt by replay, not restored.
+      MATCHING_STREAM_PATTERNS = %w[
+        orders:*
+        trades:*
+        depth:*
+        split:settlement_outbox:*
+        split:outbox_index:*
       ].freeze
 
       attr_reader :matching, :account, :journal, :clock, :group
@@ -57,41 +87,35 @@ module RedisExchange
           symbol: symbol,
           captured_at: clock.now_ms,
           watermark: watermark,
-          keys: capture_keys(account, ACCOUNT_PATTERNS)
+          journal_position: journal.last_id,
+          account_keys: capture_keys(account, ACCOUNT_PATTERNS),
+          matching_keys: capture_keys(matching, MATCHING_PATTERNS)
         }
         business_id = label || "checkpoint:#{symbol}:#{settled_seq}"
         journal.append(kind: 'checkpoint', business_id: business_id, payload: payload)
         business_id
       end
 
-      def checkpoint(_symbol, business_id)
+      def checkpoint(symbol, business_id)
         record = journal.fetch(business_id)
         return nil unless record
         return nil unless record.kind.to_s == 'checkpoint'
+        return nil unless parse(record.payload)['symbol'] == symbol
 
         parse(record.payload)
       end
 
-      # Restore the account checkpoint. Refuses to overwrite a newer account state
-      # unless the operator explicitly forces it after quiescing writers.
+      # Account-only restore. The matching side keeps its outbox, so the worker can
+      # replay every event after the checkpoint watermark.
       def restore_account!(symbol, business_id, force: false)
         checkpoint = checkpoint(symbol, business_id)
         return { ok: false, reason: 'checkpoint_not_found', business_id: business_id } unless checkpoint
 
         checkpoint_seq = checkpoint.dig('watermark', 'settled_seq').to_i
         current_seq = (account.get(Keys.settled_seq(symbol)) || 0).to_i
-        if current_seq > checkpoint_seq && !force
-          return {
-            ok: false,
-            reason: 'replay_targets_newer_account_state',
-            account_settled_seq: current_seq,
-            checkpoint_event_seq: checkpoint_seq
-          }
-        end
+        return newer_state_failure(current_seq, checkpoint_seq) if current_seq > checkpoint_seq && !force
 
-        delete_keys(account, ACCOUNT_PATTERNS)
-        restore_keys(account, checkpoint['keys'] || {})
-        append_restore_ledger_markers(symbol, checkpoint)
+        restore_account_state!(symbol, checkpoint)
         holds = replay_missing_holds
         return { ok: false, reason: 'hold_replay_failed' } if holds.nil?
 
@@ -100,13 +124,200 @@ module RedisExchange
           ok: true,
           business_id: business_id,
           account_settled_seq: checkpoint_seq,
-          restored_keys: (checkpoint['keys'] || {}).length,
+          restored_keys: (checkpoint['account_keys'] || {}).length,
           replayed_holds: holds,
           watermark: checkpoint['watermark']
         }
       end
 
+      # Full strict recovery: restore both domains, then replay every order
+      # command recorded after the checkpoint. Settlement events are regenerated
+      # deterministically and applied by the worker afterwards.
+      def restore_all_and_replay!(symbol, business_id, force: false)
+        checkpoint = checkpoint(symbol, business_id)
+        return { ok: false, reason: 'checkpoint_not_found', business_id: business_id } unless checkpoint
+
+        checkpoint_seq = checkpoint.dig('watermark', 'settled_seq').to_i
+        current_seq = (account.get(Keys.settled_seq(symbol)) || 0).to_i
+        return newer_state_failure(current_seq, checkpoint_seq) if current_seq > checkpoint_seq && !force
+
+        restore_matching_state!(checkpoint)
+        restore_account_state!(symbol, checkpoint)
+        clear_matching_transport!(symbol)
+
+        replay = replay_journal(symbol, checkpoint['journal_position'].to_i)
+        {
+          ok: replay[:errors].empty?,
+          business_id: business_id,
+          account_settled_seq: checkpoint_seq,
+          replay: replay,
+          watermark: checkpoint['watermark']
+        }
+      end
+
       private
+
+      def newer_state_failure(current_seq, checkpoint_seq)
+        {
+          ok: false,
+          reason: 'replay_targets_newer_account_state',
+          account_settled_seq: current_seq,
+          checkpoint_event_seq: checkpoint_seq
+        }
+      end
+
+      def restore_account_state!(symbol, checkpoint)
+        delete_keys(account, ACCOUNT_PATTERNS)
+        restore_keys(account, checkpoint['account_keys'] || {})
+        append_restore_ledger_markers(symbol, checkpoint)
+      end
+
+      def restore_matching_state!(checkpoint)
+        delete_keys(matching, MATCHING_PATTERNS)
+        restore_keys(matching, checkpoint['matching_keys'] || {})
+        delete_keys(matching, MATCHING_STREAM_PATTERNS)
+      end
+
+      def clear_matching_transport!(symbol)
+        stream = Keys.settlement_outbox(symbol)
+        begin
+          matching.xgroup(:destroy, stream, group)
+        rescue ::Redis::CommandError
+          nil
+        end
+        matching.del(stream)
+        matching.del(Keys.outbox_index(symbol))
+        matching.set(Keys.ack_seq(symbol), account.get(Keys.settled_seq(symbol)) || 0)
+      end
+
+      def replay_journal(symbol, position)
+        counts = { intents: 0, matches: 0, cancels: 0, errors: [] }
+        journal.records_after(position).each do |record|
+          case record.kind.to_s
+          when 'intent'
+            replay_intent(symbol, record, counts)
+          when 'match'
+            replay_match(symbol, record, counts)
+          when 'cancel_intent'
+            replay_cancel(symbol, record, counts)
+          end
+        end
+        counts
+      end
+
+      def replay_intent(symbol, record, counts)
+        order_id = record.business_id.to_s.delete_prefix('intent:')
+        return if engine.intent(order_id)
+
+        request = request_from_intent(record)
+        if request.nil?
+          counts[:errors] << { order_id: order_id, error: 'intent_payload_invalid' }
+          return
+        end
+        result = coordinator.submit(request)
+        counts[:intents] += 1
+        counts[:errors] << { order_id: order_id, error: result[:error] } if result[:ok] == false && result[:error]
+        drain_settlements(symbol, counts)
+      rescue StandardError => e
+        counts[:errors] << { order_id: order_id, error: e.message }
+      end
+
+      def replay_match(symbol, record, counts)
+        payload = parse(record.payload)
+        order_id = payload['order_id']
+        intent = engine.intent(order_id)
+        return if intent.nil? || intent[:state] == 'MATCHED'
+
+        result = recovery.recover_order(order_id)
+        counts[:matches] += 1
+        counts[:errors] << { order_id: order_id, error: result[:reason] || result[:error] } unless result[:ok]
+        drain_settlements(symbol, counts)
+      rescue StandardError => e
+        counts[:errors] << { order_id: order_id, error: e.message }
+      end
+
+      def replay_cancel(symbol, record, counts)
+        order_id = record.business_id.to_s.delete_prefix('cancel:')
+        payload = parse(record.payload)
+        return unless engine.intent(order_id)
+        return if engine.order(order_id).nil?
+
+        cancel_hash = Contracts.request_hash(
+          symbol: payload['symbol'], order_type: 'CANCEL', order_id: order_id,
+          user_id: payload['user_id'], quantity: 1
+        )
+        result = coordinator.cancel(
+          order_id: order_id, user_id: payload['user_id'],
+          symbol: payload['symbol'], cancel_hash: cancel_hash
+        )
+        counts[:cancels] += 1
+        counts[:errors] << { order_id: order_id, error: result[:error] } if result[:ok] == false && result[:error]
+        drain_settlements(symbol, counts)
+      rescue StandardError => e
+        counts[:errors] << { order_id: order_id, error: e.message }
+      end
+
+      def drain_settlements(symbol, counts)
+        worker = SettlementWorker.new(
+          account: account, matching: matching, symbol: symbol, group: group,
+          journal: journal, clock: clock
+        )
+        stats = worker.run_until_idle(max_batches: 100)
+        counts[:errors] << { worker: stats } if stats[:failed].positive?
+      end
+
+      def request_from_intent(record)
+        payload = parse(record.payload)
+        raw = payload['request'] || payload[:request]
+        return nil unless raw
+
+        request = OrderRequest.new(
+          symbol: raw['symbol'], side: raw['side'], order_type: raw['order_type'],
+          order_id: raw['order_id'], user_id: raw['user_id'],
+          quantity: raw['quantity'], price_limit: raw['price_limit'], price_cap: raw['price_cap']
+        )
+        request.request_hash == raw['request_hash'] ? request : nil
+      rescue StandardError
+        nil
+      end
+
+      def engine
+        @engine ||= MatchingEngine.new(redis: matching, scripts: matching_scripts, clock: clock)
+      end
+
+      def coordinator
+        @coordinator ||= CommandCoordinator.new(
+          matching: engine,
+          reservation: ReservationService.new(redis: account, scripts: account_scripts, clock: clock),
+          settlement: SettlementService.new(redis: account, scripts: account_scripts, clock: clock),
+          configuration: Configuration.new(matching: matching, account: account, scripts: account_scripts, clock: clock),
+          clock: clock,
+          settlement_mode: :async,
+          journal: journal,
+          strict_journal: true
+        )
+      end
+
+      def recovery
+        @recovery ||= RecoveryManager.new(
+          matching: matching,
+          account: account,
+          matching_engine: engine,
+          reservation: ReservationService.new(redis: account, scripts: account_scripts, clock: clock),
+          settlement: SettlementService.new(redis: account, scripts: account_scripts, clock: clock),
+          configuration: Configuration.new(matching: matching, account: account, scripts: account_scripts, clock: clock),
+          clock: clock,
+          journal: journal
+        )
+      end
+
+      def matching_scripts
+        @matching_scripts ||= ScriptRegistry.new
+      end
+
+      def account_scripts
+        @account_scripts ||= ScriptRegistry.new
+      end
 
       def capture_keys(redis, patterns)
         patterns.each_with_object({}) do |pattern, acc|
@@ -156,11 +367,10 @@ module RedisExchange
         end
       end
 
-      # The account ledger's last post-balance per user/asset must match the
-      # restored balances. Historical entries are not replayed; one explicit
-      # checkpoint marker per captured balance is enough for the invariant.
+      # Ledger post-balances must agree with the restored balances. Historical
+      # entries are not replayed; one marker per captured balance is enough.
       def append_restore_ledger_markers(symbol, checkpoint)
-        keys = checkpoint['keys'] || {}
+        keys = checkpoint['account_keys'] || checkpoint['keys'] || {}
         keys.each do |key, captured|
           next unless key.start_with?('balance:') && captured['type'] == 'hash'
 
@@ -190,10 +400,9 @@ module RedisExchange
         end
       end
 
-      # Holds created after the checkpoint are absent from the snapshot because
-      # they are account-side commands, not settlement events. Strict mode journals
-      # their intent and reservation, so restore can recreate them before the
-      # worker replays the settlement events that consume them.
+      # Holds created after the checkpoint are account-side commands, not
+      # settlement events. Strict mode journals their reservation, so account-only
+      # recovery can recreate them before the worker replays settlement events.
       def replay_missing_holds
         replayed = 0
         hold_records.each do |record|
@@ -232,7 +441,7 @@ module RedisExchange
       end
 
       def hold_records
-        all = journal.respond_to?(:records_after) ? journal.records_after(0) : journal.records
+        all = journal.respond_to?(:records_after) ? journal.records_after(0, limit: 100_000) : journal.records
         all.select { |record| record.kind.to_s == 'hold' }
       end
 

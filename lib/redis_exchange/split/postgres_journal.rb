@@ -54,6 +54,10 @@ module RedisExchange
         rows.map { |row| build_record(row) }
       end
 
+      def last_id
+        connection.exec("SELECT COALESCE(MAX(id), 0) AS id FROM #{TABLE}").first['id'].to_i
+      end
+
       def checkpoint(symbol)
         row = connection.exec_params(
           "SELECT * FROM #{TABLE} WHERE kind = 'settlement_result' AND business_id LIKE $1 ORDER BY id DESC LIMIT 1",
@@ -96,6 +100,7 @@ module RedisExchange
 
       def build_record(row)
         Record.new(
+          id: row['id'].to_i,
           kind: row['kind'],
           business_id: row['business_id'],
           stream_id: row['stream_id'],

@@ -155,7 +155,7 @@
 
 ### Release Gates
 
-- [ ] No open correctness failure in `docs/failure-matrix.md`.
+- [x] No open correctness failure in `docs/failure-matrix.md`.
 - [x] Every P0 scenario in `docs/test-scenarios.md` is implemented and green at its introducing milestone.
 - [x] No red, skipped, or silently excluded recovery test.
 - [x] No negative balances, duplicate ledger effects, unexplained holds, or unsafe GC in soak tests.

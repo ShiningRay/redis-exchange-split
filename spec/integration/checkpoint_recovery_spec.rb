@@ -95,4 +95,54 @@ RSpec.describe 'M6: strict account checkpoint restore' do
     )
     expect { plain.checkpoint_service }.to raise_error(RedisExchange::Split::ConfigurationError)
   end
+
+  def matching_state
+    {
+      book_buy: matching_redis.zrange('book:BTCUSDT:BUY', 0, -1, withscores: true),
+      book_sell: matching_redis.zrange('book:BTCUSDT:SELL', 0, -1, withscores: true),
+      volume_buy: matching_redis.hgetall('volume:BTCUSDT:BUY'),
+      volume_sell: matching_redis.hgetall('volume:BTCUSDT:SELL'),
+      orders: SplitSpec::Snapshot.scan_hash(matching_redis, 'order:*'),
+      intents: SplitSpec::Snapshot.scan_hash(matching_redis, 'split:intent:*')
+                                  .transform_values { |raw| raw.slice('order_id', 'state', 'request_hash', 'batch_id') },
+      outbox_seq: matching_redis.get('split:outbox_seq:BTCUSDT'),
+      batch_seq: matching_redis.get('split:batch_seq:BTCUSDT'),
+      seq: matching_redis.get('seq:BTCUSDT')
+    }
+  end
+
+  it 'F21: rebuilds matching and account from a checkpoint plus journal command replay' do
+    client = strict_client
+    client.place_limit_order(symbol: 'BTCUSDT', side: 'SELL', order_id: 'f21-maker',
+                             user_id: 'seller', price: price(30_000), quantity: qty(1))
+    run_worker!
+    checkpoint_id = client.checkpoint_service.capture('BTCUSDT')
+
+    client.place_limit_order(symbol: 'BTCUSDT', side: 'BUY', order_id: 'f21-taker',
+                             user_id: 'buyer', price: price(30_000), quantity: qty(0.4))
+    run_worker!
+    client.place_limit_order(symbol: 'BTCUSDT', side: 'SELL', order_id: 'f21-rest',
+                             user_id: 'seller', price: price(30_100), quantity: qty(0.5))
+    run_worker!
+    client.cancel_order(order_id: 'f21-rest')
+    run_worker!
+
+    expected_account = account_state
+    expected_matching = matching_state
+    expect(expected_matching[:orders]['order:f21-maker']['remaining'].to_i).to eq(qty(0.6))
+
+    matching_redis.flushdb
+    expect(matching_redis.get('split:outbox_seq:BTCUSDT')).to be_nil
+
+    restored = client.checkpoint_service.restore_all_and_replay!('BTCUSDT', checkpoint_id, force: true)
+    expect(restored[:ok]).to be(true), restored.inspect
+    expect(restored[:replay][:intents]).to be >= 2
+    expect(restored[:replay][:cancels]).to eq(1)
+
+    stats = run_worker!
+    expect(stats[:failed]).to eq(0)
+    expect(account_state).to eq(expected_account)
+    expect(matching_state).to eq(expected_matching)
+    expect(client.reconcile('BTCUSDT')[:ok]).to be(true)
+  end
 end

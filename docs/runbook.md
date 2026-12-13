@@ -122,6 +122,25 @@ behind the checkpoint (or the operator passes `force: true` after quiescing
 writers). A checkpoint covers the whole account domain, not one symbol, and does not
 journal external deposits/withdrawals made after it.
 
+## 6c. Strict Full Rebuild (matching and account loss)
+
+When the matching domain may have rolled back and the account retained settlements:
+
+1. Stop all writers.
+2. Capture a checkpoint only after a known-good state exists; otherwise use the last
+   captured `checkpoint:{symbol}:{settled_seq}`.
+3. `checkpoint_service.restore_all_and_replay!(symbol, id, force: true)`.
+   - restores matching hashes/book/orders/intents and the account state;
+   - deletes projections and transport state, keeping the journal as the source;
+   - replays post-checkpoint `intent`, pending `match`, and `cancel_intent` records in
+     journal order, settling each command before the next.
+4. Run the settlement worker until idle.
+5. Reconcile; compare matching book/orders/intents and account balances against the
+   state recorded before the loss.
+
+A checkpoint covers both domains and excludes external wallet mutations made after
+capture. Quiesce deposits/withdrawals or re-apply them manually.
+
 ## 7. Outbox Archival and GC
 
 1. Archive the stream entries outside Redis.

@@ -13,3 +13,5 @@
 - Epoch fencing, `RecoveryManager` arbitration, and `RECOVERY_REQUIRED` halts.
 - Reconciliation at a declared watermark and legacy migration rehearsal tooling.
 - Optional strict PostgreSQL journal with idempotent append and settlement-before-ACK ordering.
+- Strict checkpoint restore: account-only restore, and full matching+account rebuild by
+  replaying journal order commands in sequence.
