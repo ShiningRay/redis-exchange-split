@@ -39,7 +39,9 @@ module RedisExchange
           order_status: live_order && live_order[:status],
           settlement_state: settlement_state && settlement_state[:state],
           batch_id: batch_id,
-          batch: batch_id ? @settlement.batch(batch_id) : nil
+          batch: batch_id ? @settlement.batch(batch_id) : nil,
+          journal_match: batch_id ? !journal&.fetch("match:#{batch_id}").nil? : false,
+          outbox_evidence: batch_id ? outbox_evidence?(symbol: (intent && intent[:symbol]) || (hold && hold[:symbol])) : false
         }
         diagnosis[:action] = decide(diagnosis, intent)
         diagnosis
@@ -59,6 +61,8 @@ module RedisExchange
           resume_submit(order_id, diagnosis)
         when :drain_settlement
           { ok: true, action: :drain_settlement, diagnosis: diagnosis }
+        when :restore_outbox
+          restore_outbox_from_journal(diagnosis)
         else
           halt(diagnosis, diagnosis[:reason] || 'insufficient_evidence')
         end
@@ -91,7 +95,33 @@ module RedisExchange
 
       # Fence every writer of the previous epoch. Callers must drain first.
       def fence!(symbol)
-        configuration.bump_epoch(symbol)
+        result = configuration.bump_epoch(symbol)
+        journal&.append(
+          kind: 'epoch',
+          business_id: "epoch:#{symbol}:#{result[:epoch]}",
+          payload: { symbol: symbol, epoch: result[:epoch] }
+        )
+        result
+      end
+
+      # Refuse to replay an older checkpoint over a newer account state. The
+      # caller passes a journal business id; the checkpoint watermark comes from
+      # the recorded settlement event or its match batch.
+      def replay_decision(symbol, business_id:)
+        record = journal&.fetch(business_id)
+        return { ok: false, reason: 'journal_record_missing' } unless record
+
+        checkpoint_seq = checkpoint_event_seq(record)
+        return { ok: false, reason: 'checkpoint_has_no_watermark' } unless checkpoint_seq
+
+        account_seq = settlement.settled_seq(symbol)
+        allowed = account_seq <= checkpoint_seq
+        {
+          ok: allowed,
+          reason: allowed ? nil : 'replay_targets_newer_account_state',
+          account_settled_seq: account_seq,
+          checkpoint_event_seq: checkpoint_seq
+        }
       end
 
       private
@@ -116,6 +146,11 @@ module RedisExchange
             diagnosis[:reason] = 'matched_without_batch_evidence'
             return :halt_with_reason
           end
+          if !diagnosis[:outbox_evidence] && !diagnosis[:journal_match]
+            diagnosis[:reason] = 'matched_without_outbox_evidence'
+            return :halt_with_reason
+          end
+          return :restore_outbox if !diagnosis[:outbox_evidence] && diagnosis[:journal_match]
 
           :drain_settlement
         when 'ABORTED'
@@ -220,6 +255,63 @@ module RedisExchange
           price_cap: order_type == 'MARKET' ? price : 0
         )
       rescue StandardError
+        nil
+      end
+
+      def outbox_evidence?(symbol:)
+        return false if symbol.nil? || symbol.empty?
+
+        matching.xlen(Keys.settlement_outbox(symbol)).positive? ||
+          matching.hlen(Keys.outbox_index(symbol)).positive?
+      end
+
+      # Restore a lost outbox stream from the strict journal. This never invents
+      # business identifiers: event ids and payloads come from the journal record.
+      def restore_outbox_from_journal(diagnosis)
+        symbol = diagnosis[:symbol]
+        record = journal&.fetch("match:#{diagnosis[:batch_id]}")
+        return halt(diagnosis, 'journal_match_record_missing') unless record
+
+        payload = parse_journal_payload(record.payload)
+        raw_events = payload['events'] || payload[:events] || []
+        events = raw_events.map { |event| event.is_a?(String) ? JSON.parse(event) : event }
+        return halt(diagnosis, 'journal_match_has_no_events') if events.empty?
+
+        first_seq = events.map { |event| event['event_seq'].to_i }.min
+        account_seq = settlement.settled_seq(symbol)
+        return halt(diagnosis, 'replay_targets_newer_account_state') if account_seq >= first_seq
+
+        restored = 0
+        events.each do |event|
+          seq = event['event_seq'].to_s
+          next if matching.hexists(Keys.outbox_index(symbol), seq)
+
+          stream_id = matching.xadd(Keys.settlement_outbox(symbol), { 'payload' => JSON.generate(event) })
+          matching.hset(Keys.outbox_index(symbol), seq, stream_id)
+          restored += 1
+        end
+        max_seq = events.map { |event| event['event_seq'].to_i }.max
+        matching.set(Keys.outbox_seq(symbol), max_seq) if max_seq > matching.get(Keys.outbox_seq(symbol)).to_i
+        { ok: true, action: :restore_outbox, restored: restored, diagnosis: diagnosis }
+      end
+
+      def parse_journal_payload(payload)
+        payload.is_a?(String) ? JSON.parse(payload) : (payload || {})
+      rescue JSON::ParserError
+        {}
+      end
+
+      def checkpoint_event_seq(record)
+        result = parse_journal_payload(record.result)
+        return result['event_seq'].to_i if result['event_seq']
+        return result[:event_seq].to_i if result[:event_seq]
+
+        events = parse_journal_payload(record.payload)['events'] ||
+                 parse_journal_payload(record.payload)[:events]
+        return nil unless events.is_a?(Array) && events.any?
+
+        events.map { |event| event.is_a?(String) ? JSON.parse(event)['event_seq'].to_i : event['event_seq'].to_i }.min
+      rescue JSON::ParserError
         nil
       end
 

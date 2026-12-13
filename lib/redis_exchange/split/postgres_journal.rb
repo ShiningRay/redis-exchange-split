@@ -21,6 +21,7 @@ module RedisExchange
         @clock = clock
         @connection = PG.connect(connection_string)
         @connection.exec('SET synchronous_commit = on')
+        @connection.exec('SET client_min_messages = warning')
         ensure_schema!
       end
 

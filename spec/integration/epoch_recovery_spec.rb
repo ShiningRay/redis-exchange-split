@@ -149,6 +149,26 @@ RSpec.describe 'M5: epochs, fencing, and recovery arbitration' do
     expect(ledger_entries.any? { |entry| entry['biz_id'] == 'RECOVERY_RELEASE:c04' }).to be(true)
   end
 
+  it 'never matches an aborted intent later' do
+    request = build_request(order_id: 'aborted-1')
+    declared = declare(request)
+    reserve(request, declared)
+    aborted = exchange.matching_engine.abort(
+      order_id: 'aborted-1', symbol: 'BTCUSDT', request_hash: request.request_hash,
+      user_id: 'buyer', reason: 'TEST', release_asset: 'USDT', release_amount: usdt(15_000),
+      timestamp_ms: clock.now_ms
+    )
+    expect(aborted[:ok]).to be(true)
+
+    matched = exchange.matching_engine.match(request, timestamp_ms: clock.now_ms)
+    expect(matched[:ok]).to be(false)
+    expect(matched[:error]).to eq('INTENT_STATE_CONFLICT')
+    expect(matching_redis.zcard('book:BTCUSDT:BUY')).to eq(0)
+    expect(matching_redis.zcard('book:BTCUSDT:SELL')).to eq(0)
+    expect(exchange.run_settlement_worker(symbol: 'BTCUSDT')[:failed]).to eq(0)
+    expect(available('buyer', 'USDT')).to eq(usdt(100_000))
+  end
+
   it 'halts instead of releasing a hold with no matching intent' do
     exchange.reservation.reserve(
       order_id: 'orphan-hold', user_id: 'buyer', symbol: 'BTCUSDT', side: 'BUY', order_type: 'LIMIT',

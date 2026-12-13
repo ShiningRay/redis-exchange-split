@@ -90,7 +90,13 @@ module RedisExchange
           errors << "reserved mismatch for #{user_id}/#{asset}: balance=#{reserved} holds=#{amount}" if reserved != amount
         end
 
-        warnings << 'snapshot has no ledger history; only account balances and holds are migrated' if (snapshot['ledger'] || {}).empty?
+        ledger = snapshot['ledger']
+        if ledger.is_a?(Array) && !ledger.empty?
+          ledger_errors = verify_ledger_snapshot(ledger, snapshot['balances'] || {})
+          errors.concat(ledger_errors)
+        else
+          warnings << 'snapshot has no ledger history; only account balances and holds are migrated'
+        end
 
         {
           ok: errors.empty?,
@@ -289,6 +295,30 @@ module RedisExchange
 
       def price_member_for(price)
         price.to_i.to_s
+      end
+
+      # Replays the legacy ledger snapshot only far enough to prove continuity and
+      # that its final post-balances match the copied balances.
+      def verify_ledger_snapshot(ledger, balances)
+        errors = []
+        grouped = ledger.group_by { |entry| [entry['user_id'], entry['asset']] }
+        grouped.each do |(user_id, asset), entries|
+          sequences = entries.map { |entry| entry['sequence'].to_i }.sort
+          sequences.each_cons(2) do |previous, current|
+            next if current == previous + 1
+
+            errors << "ledger gap for #{user_id}/#{asset}: #{previous} -> #{current}"
+          end
+          last = entries.max_by { |entry| entry['sequence'].to_i }
+          balance = balances.dig(user_id, asset) || {}
+          next unless last
+
+          if last['new_available'].to_i != balance['available'].to_i ||
+             last['new_reserved'].to_i != balance['reserved'].to_i
+            errors << "ledger final balance mismatch for #{user_id}/#{asset}"
+          end
+        end
+        errors
       end
 
       def divisible?(balance_scale, market_scale)

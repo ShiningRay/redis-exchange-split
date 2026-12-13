@@ -105,4 +105,26 @@ RSpec.describe 'M6: legacy migration and rehearsal' do
     expect(verification[:ok]).to be(false)
     expect(verification[:errors].join).to match(/amount mismatch/)
   end
+
+  it 'detects a ledger sequence gap in the migration snapshot' do
+    broken = snapshot('ledger' => [
+                        { 'user_id' => 'seller', 'asset' => 'BTC', 'sequence' => 1,
+                          'new_available' => 960_000_000, 'new_reserved' => 40_000_000 },
+                        { 'user_id' => 'seller', 'asset' => 'BTC', 'sequence' => 3,
+                          'new_available' => 960_000_000, 'new_reserved' => 40_000_000 }
+                      ])
+    plan = exchange.legacy_migration.plan(broken)
+    expect(plan[:ok]).to be(false)
+    expect(plan[:errors].join).to match(/ledger gap/)
+  end
+
+  it 'detects a ledger final balance mismatch' do
+    broken = snapshot('ledger' => [
+                        { 'user_id' => 'seller', 'asset' => 'BTC', 'sequence' => 1,
+                          'new_available' => 0, 'new_reserved' => 0 }
+                      ])
+    plan = exchange.legacy_migration.plan(broken)
+    expect(plan[:ok]).to be(false)
+    expect(plan[:errors].join).to match(/ledger final balance mismatch/)
+  end
 end

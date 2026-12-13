@@ -211,4 +211,25 @@ RSpec.describe 'M3: LIMIT matching with simulate -> plan -> commit' do
       totals.each { |asset, total| expect(total).to eq(0), "#{event['event_id']} #{asset} unbalanced" }
     end
   end
+
+  it 'F25: cancelling a partially filled order releases only the remaining hold' do
+    exchange.place_limit_order(symbol: 'BTCUSDT', side: 'SELL', order_id: 'f25-maker',
+                               user_id: 'seller', price: price(30_000), quantity: qty(1))
+    exchange.run_settlement_worker(symbol: 'BTCUSDT')
+    exchange.place_limit_order(symbol: 'BTCUSDT', side: 'BUY', order_id: 'f25-taker',
+                               user_id: 'buyer', price: price(30_000), quantity: qty(0.4))
+    exchange.run_settlement_worker(symbol: 'BTCUSDT')
+
+    expect(exchange.order('f25-maker')[:remaining]).to eq(qty(0.6))
+    expect(hold('f25-maker')[:remaining_amount]).to eq(btc(0.6))
+
+    cancel = exchange.cancel_order(order_id: 'f25-maker')
+    expect(cancel[:released_amount]).to eq(btc(0.6))
+    exchange.run_settlement_worker(symbol: 'BTCUSDT')
+
+    expect(available('seller', 'BTC')).to eq(btc(9.6))
+    expect(reserved('seller', 'BTC')).to eq(0)
+    expect(hold('f25-maker')[:state]).to eq('CLOSED')
+    expect(available('buyer', 'BTC')).to eq(btc(0.4) - btc(0.0004))
+  end
 end

@@ -241,4 +241,99 @@ RSpec.describe 'M4: settlement worker, crash windows, and synchronous waiting' d
     worker_matching&.close
     worker_account&.close
   end
+
+  it 'C02: a retry after a crash before the response returns the first hold' do
+    crashes = RedisExchange::Split::FaultInjector.new
+    crashes.on(:HOLD_RESERVED) { raise RedisExchange::Split::SimulatedCrash, 'caller died' }
+    limited = RedisExchange::Split::Client.new(
+      matching_redis: matching_redis, account_redis: account_redis,
+      settlement_mode: :async, clock: clock, fault_injector: crashes
+    )
+
+    expect do
+      limited.place_limit_order(symbol: 'BTCUSDT', side: 'BUY', order_id: 'c02',
+                                user_id: 'buyer', price: price(30_000), quantity: qty(1))
+    end.to raise_error(RedisExchange::Split::SimulatedCrash)
+
+    crashes.off(:HOLD_RESERVED)
+    retried = limited.place_limit_order(symbol: 'BTCUSDT', side: 'BUY', order_id: 'c02',
+                                        user_id: 'buyer', price: price(30_000), quantity: qty(1))
+    expect(retried[:ok]).to be(true)
+    expect(retried[:status]).to eq('OPEN')
+
+    locks = ledger_entries.count { |entry| entry['biz_id'] == 'HOLD_RESERVE:c02' && entry['action'] == 'LOCK' }
+    expect(locks).to eq(1)
+    expect(reserved('buyer', 'USDT')).to eq(usdt(30_000))
+  end
+
+  it 'C06: a retry after MATCH_COMMITTED returns the same match and settles once' do
+    rest_sell(order_id: 'c06-maker')
+    exchange.run_settlement_worker(symbol: 'BTCUSDT')
+    crashes = RedisExchange::Split::FaultInjector.new
+    crashes.on(:MATCH_COMMITTED) { raise RedisExchange::Split::SimulatedCrash, 'response lost' }
+    limited = RedisExchange::Split::Client.new(
+      matching_redis: matching_redis, account_redis: account_redis,
+      settlement_mode: :async, clock: clock, fault_injector: crashes
+    )
+
+    expect do
+      limited.place_limit_order(symbol: 'BTCUSDT', side: 'BUY', order_id: 'c06',
+                                user_id: 'buyer', price: price(30_000), quantity: qty(0.5))
+    end.to raise_error(RedisExchange::Split::SimulatedCrash)
+
+    crashes.off(:MATCH_COMMITTED)
+    retried = limited.place_limit_order(symbol: 'BTCUSDT', side: 'BUY', order_id: 'c06',
+                                        user_id: 'buyer', price: price(30_000), quantity: qty(0.5))
+    expect(retried[:ok]).to be(true)
+    expect(retried[:status]).to eq('FILLED')
+    expect(exchange.run_settlement_worker(symbol: 'BTCUSDT')[:failed]).to eq(0)
+
+    trades = matching_redis.xrange('trades:BTCUSDT', '-', '+')
+    expect(trades.length).to eq(1)
+    expect(available('buyer', 'BTC')).to eq(btc(0.5) - btc(0.0005))
+    expect(hold('c06')[:state]).to eq('CLOSED')
+  end
+
+  it 'D03: resumes matching after the matching Redis is unavailable before commit' do
+    crashes = RedisExchange::Split::FaultInjector.new
+    crashes.on(:MATCH_BEFORE_COMMIT) { raise Redis::CommandError, 'matching redis unavailable' }
+    limited = RedisExchange::Split::Client.new(
+      matching_redis: matching_redis, account_redis: account_redis,
+      settlement_mode: :async, clock: clock, fault_injector: crashes
+    )
+
+    result = limited.place_limit_order(symbol: 'BTCUSDT', side: 'BUY', order_id: 'd03',
+                                       user_id: 'buyer', price: price(30_000), quantity: qty(1))
+    expect(result[:error]).to eq('RECOVERY_REQUIRED')
+    expect(result[:settlement_status]).to eq('RECOVERY_REQUIRED')
+    expect(hold('d03')[:state]).to eq('HELD')
+
+    crashes.off(:MATCH_BEFORE_COMMIT)
+    recovered = limited.recovery_manager.recover_order('d03')
+    expect(recovered[:ok]).to be(true)
+    expect(recovered[:action]).to eq(:resume_match)
+    expect(limited.run_settlement_worker(symbol: 'BTCUSDT')[:failed]).to eq(0)
+    expect(exchange.order('d03')[:status]).to eq('OPEN')
+    expect(reserved('buyer', 'USDT')).to eq(usdt(30_000))
+  end
+
+  it 'O06: a batch missing its final event never becomes SETTLED' do
+    rest_sell(order_id: 'o06-source')
+    exchange.run_settlement_worker(symbol: 'BTCUSDT')
+    cancel = exchange.cancel_order(order_id: 'o06-source')
+    entries = matching_redis.xrange('split:settlement_outbox:BTCUSDT', '-', '+')
+    last_id, last_fields = entries.last
+    last_seq = JSON.parse(last_fields['payload'])['event_seq']
+    matching_redis.xdel('split:settlement_outbox:BTCUSDT', last_id)
+    matching_redis.hdel('split:outbox_index:BTCUSDT', last_seq)
+
+    stats = exchange.run_settlement_worker(symbol: 'BTCUSDT')
+    expect(stats[:failed]).to eq(0)
+    batch = exchange.settlement.batch(cancel[:batch_id])
+    expect(batch[:state]).to eq('PENDING')
+    expect(batch[:next_index]).to eq('2')
+    expect(account_redis.get('split:settled_seq:BTCUSDT').to_i).to be < matching_redis.get('split:outbox_seq:BTCUSDT').to_i
+    expect(exchange.reconcile('BTCUSDT')[:checks].find { |check| check[:name] == 'watermarks' }[:details][:pending_events])
+      .to be >= 1
+  end
 end

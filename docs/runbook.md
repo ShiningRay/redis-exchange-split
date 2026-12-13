@@ -81,6 +81,23 @@ A timeout alone never releases a hold.
   overtake it.
 - ACK only after the account commit (and the journal append in strict mode).
 
+## 6a. Journal-Assisted Outbox Restore
+
+When strict mode is on and the matching outbox is lost but the journal holds the
+match batch:
+
+1. `client.recovery_manager.inspect_order(order_id)` should report
+   `journal_match: true` and `outbox_evidence: false`.
+2. `recover_order` restores the recorded events with their original event ids and
+   returns `action: :restore_outbox`.
+3. Run the settlement worker. The account dedup record makes restore idempotent.
+4. If the account watermark is already at or past the batch's first event,
+   restore is refused (`replay_targets_newer_account_state`); halt instead.
+
+Before replaying a journal checkpoint over a live account, call
+`recovery_manager.replay_decision(symbol, business_id: ...)`. A `false` answer means
+the account has advanced past the checkpoint and must be restored coherently first.
+
 ## 7. Outbox Archival and GC
 
 1. Archive the stream entries outside Redis.

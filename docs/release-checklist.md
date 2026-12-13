@@ -6,8 +6,8 @@ deployment has been reviewed for real funds.
 
 | Gate | Status | Evidence |
 | --- | --- | --- |
-| No open correctness failure in `docs/failure-matrix.md` | Partial | F01-F10, F12-F16 have automated coverage; F17/F18-F23 remain design/partial coverage. |
-| Every P0 scenario implemented and green at its milestone | Partial | 94 examples cover B, C, D, O and R subsets; R01-R08 and some D cases remain. |
+| No open correctness failure in `docs/failure-matrix.md` | Partial | Protocol/crash rows F01-F17 and F24-F30 are covered. F18/F22/F23 are covered. F19/F20/F21 remain open for the strict profile: account checkpoint restore and matching rebuild are not implemented. See `docs/failure-matrix-coverage.md`. |
+| Every P0 scenario implemented and green at its milestone | Yes | 117 examples; C02/C05/C06, D02-D10, O01-O08, R01-R07 have explicit green coverage. R08 is P1 and remains manual. |
 | No red, skipped, or silently excluded recovery test | Yes | `bundle exec rspec`; no `skip`/`pending` in the suite. |
 | No negative balances, duplicate ledger effects, unexplained holds, or unsafe GC in soak | Yes | `spec/differential/soak_spec.rb`, `spec/integration/outbox_gc_spec.rb`. |
 | Legacy differential results match for supported behaviour | Yes | `spec/differential/legacy_comparison_spec.rb` (requires sibling checkout). |

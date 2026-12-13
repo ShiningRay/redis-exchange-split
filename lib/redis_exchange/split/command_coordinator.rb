@@ -59,11 +59,17 @@ module RedisExchange
         return marked if marked.is_a?(Hash) && marked[:error]
 
         match = match(request, timestamp)
-        return abort_after_rejection(match, request, hold, timestamp) if match[:ok] == false
+        if match[:ok] == false
+          return normalize_error(match).merge(settlement_status: 'RECOVERY_REQUIRED') if match[:ambiguous]
+
+          return abort_after_rejection(match, request, hold, timestamp)
+        end
 
         fault_injector.trigger(:MATCH_COMMITTED, order_id: request.order_id)
         journaled = record_journal(:match, "match:#{match[:batch_id]}",
-                                   order_id: request.order_id, batch_id: match[:batch_id], result: result_payload(match))
+                                   order_id: request.order_id, batch_id: match[:batch_id],
+                                   result: result_payload(match),
+                                   events: batch_event_payloads(request.symbol, match))
         return journal_failure(request) if journaled == :failed
 
         finalize_success(match)
@@ -162,7 +168,7 @@ module RedisExchange
         # The match script may or may not have committed. The persistent intent
         # state is the authority on retry, so report an ambiguous error instead of
         # releasing the hold locally.
-        { ok: false, error: Errors::RECOVERY_REQUIRED, order_id: request.order_id }
+        { ok: false, error: Errors::RECOVERY_REQUIRED, ambiguous: true, order_id: request.order_id }
       end
 
       def abort_after_rejection(match, request, hold, timestamp)
@@ -308,6 +314,22 @@ module RedisExchange
 
       def result_payload(result)
         result.reject { |_key, value| value.is_a?(Array) }
+      end
+
+      # Strict mode journals the complete outbox batch so recovery can restore a
+      # lost stream without inventing new events or re-running matching.
+      def batch_event_payloads(symbol, match)
+        event_count = match[:event_count].to_i
+        return [] if event_count <= 0
+
+        last_seq = (matching.redis.get(Keys.outbox_seq(symbol)) || 0).to_i
+        ((last_seq - event_count + 1)..last_seq).filter_map do |seq|
+          stream_id = matching.redis.hget(Keys.outbox_index(symbol), seq.to_s)
+          next unless stream_id
+
+          fields = matching.redis.xrange(Keys.settlement_outbox(symbol), stream_id, stream_id)
+          fields.dig(0, 1, 'payload')
+        end
       end
 
       def recovery_hold_failure(error, request)

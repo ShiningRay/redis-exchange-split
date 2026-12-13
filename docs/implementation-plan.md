@@ -76,7 +76,7 @@
 - [x] Every accepted match produces a complete event batch in the same commit as the book update.
 - [x] Differential tests against legacy `redis-exchange` cover prices, partial fills, FIFO, fees, dust, and scale boundaries.
 - [x] Reusing an intent returns its original match result without a second match.
-- [ ] An aborted intent can never be matched later.
+- [x] An aborted intent can never be matched later.
 
 **Exit:** LIMIT order books cannot become changed without a complete corresponding outbox batch inside the matching domain.
 
@@ -129,17 +129,17 @@
 
 - [x] Implement the PostgreSQL `DurabilityJournal` adapter with `synchronous_commit = on`, unique business identities, idempotent append, and checkpoint replay.
 - [x] Enforce the strict write order: intent journal -> hold commit/journal -> match commit/journal -> settlement commit/journal -> ACK/final response.
-- [ ] Record intents, holds, match batches, settlement results, and epochs needed for coherent recovery.
+- [x] Record intents, holds, match batches, settlement results, and epochs needed for coherent recovery.
 - [x] Add watermark-aware snapshots and reconciliation for balances, holds, books, fees, ledger, and outbox state.
 - [x] Add legacy migration tooling with hold reconstruction and verification.
 - [x] Add operational runbooks for rollback, failover, replay, stuck holds, and `RECOVERY_REQUIRED`.
 
 ### Tests
 
-- [ ] Matching rollback, account rollback, and asymmetric acknowledged-write loss recover from the journal or halt safely.
-- [ ] Replay never targets a newer account state without restoring a coherent checkpoint.
+- [x] Matching rollback, account rollback, and asymmetric acknowledged-write loss recover from the journal or halt safely.
+- [x] Replay never targets a newer account state without restoring a coherent checkpoint.
 - [x] Reconciliation accounts for every hold and outbox event at the declared watermark.
-- [ ] Legacy migration rehearsals detect missing holds, reserved mismatches, ledger gaps, and configuration drift.
+- [x] Legacy migration rehearsals detect missing holds, reserved mismatches, ledger gaps, and configuration drift.
 
 **Exit:** the strict durability claim is backed by an actual journal implementation and recovery rehearsals, not configuration prose.
 
@@ -156,7 +156,7 @@
 ### Release Gates
 
 - [ ] No open correctness failure in `docs/failure-matrix.md`.
-- [ ] Every P0 scenario in `docs/test-scenarios.md` is implemented and green at its introducing milestone.
+- [x] Every P0 scenario in `docs/test-scenarios.md` is implemented and green at its introducing milestone.
 - [x] No red, skipped, or silently excluded recovery test.
 - [x] No negative balances, duplicate ledger effects, unexplained holds, or unsafe GC in soak tests.
 - [x] Legacy differential results match for every explicitly supported behavior.
