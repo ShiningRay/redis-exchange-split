@@ -10,7 +10,7 @@ The project uses:
 - account-side atomic, idempotent settlement of balances, holds, fees, and ledger entries;
 - a dedicated pending-first settlement worker and explicit recovery states.
 
-> **Status:** pre-release. LIMIT and MARKET matching, account holds, atomic settlement, cancellation, the settlement worker, epoch fencing, recovery arbitration, safe outbox GC, strict PostgreSQL journaling, reconciliation, and legacy migration rehearsal are implemented and covered by real two-Redis integration, differential, soak, and process-restart specs. CI runs on Ruby 3.4 and 4.0. Do not use this repository for real funds; the remaining deployment review items are listed in `docs/release-checklist.md`.
+> **Status:** pre-release. LIMIT and MARKET matching, account holds, atomic settlement, cancellation, the settlement worker, epoch fencing, recovery arbitration, safe outbox GC, strict PostgreSQL journaling, reconciliation, and live legacy-data upgrade tooling are implemented and covered by real two-Redis integration, differential, soak, and process-restart specs. CI runs on Ruby 3.4 and 4.0. Do not use this repository for real funds; the remaining deployment review items are listed in `docs/release-checklist.md`.
 
 ## Design Documents
 
@@ -21,6 +21,8 @@ The project uses:
 - [Test Scenarios](docs/test-scenarios.md): concrete fixtures and 46 boundary, abort, downtime, rollback, and ordering scenarios for future RSpec code.
 
 ## Relationship to redis-exchange
+
+Runtime compatibility with the legacy gem is **not a goal**. The supported upgrade path for existing data is the migration toolchain: `script/export_legacy.rb` reads a quiesced legacy Redis and `script/migrate_legacy.rb` plans, applies, and verifies a multi-symbol snapshot into two empty split Redis databases. See [docs/runbook.md](docs/runbook.md) for the cutover procedure.
 
 The original `redis-exchange` gem remains a single-Redis engine and is not modified. This new gem borrows its public API shape and numeric/fee conventions where safe, but it is not a drop-in replacement:
 
@@ -43,7 +45,10 @@ The original gem is intended for differential/contract testing only, not as a ru
 - cancellation serialized against matching;
 - epoch fencing, recovery arbitration, and `RECOVERY_REQUIRED` halts;
 - outbox GC that requires both the archive and ACK watermarks;
-- reconciliation at a declared watermark and legacy migration rehearsal tooling;
+- reconciliation at a declared watermark;
+- live legacy export (`script/export_legacy.rb`) and multi-symbol migration with FIFO queues,
+  exact holds, user fees, ticker/ledger state, and terminal-order tombstone preservation
+  (`script/migrate_legacy.rb`);
 - an optional strict PostgreSQL journal with idempotent append, outbox restore, account checkpoint restore, and ordered matching rebuild;
 - real-Redis specs covering B01, B02, B04, B05, B06, B07, B08, B09, B10, B11, B12,
   plus duplicate delivery, payload mismatch, and out-of-order rejection.

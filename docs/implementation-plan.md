@@ -132,6 +132,8 @@
 - [x] Record intents, holds, match batches, settlement results, and epochs needed for coherent recovery.
 - [x] Add watermark-aware snapshots and reconciliation for balances, holds, books, fees, ledger, and outbox state.
 - [x] Add legacy migration tooling with hold reconstruction and verification.
+- [x] Add a live legacy exporter with quiescence fingerprinting, multi-symbol and FIFO state capture, optional ledger history, and terminal-order tombstone preservation.
+- [x] Make legacy `script/migrate_legacy.rb` plan/apply/verify a schema-2 multi-symbol snapshot into empty split Redis databases.
 - [x] Add operational runbooks for rollback, failover, replay, stuck holds, and `RECOVERY_REQUIRED`.
 
 ### Tests
@@ -140,6 +142,7 @@
 - [x] Replay never targets a newer account state without restoring a coherent checkpoint.
 - [x] Reconciliation accounts for every hold and outbox event at the declared watermark.
 - [x] Legacy migration rehearsals detect missing holds, reserved mismatches, ledger gaps, and configuration drift.
+- [x] Live legacy-engine upgrade specs cover two symbols sharing USDT, FIFO queues with a partially filled maker, per-user fees, ledger import, non-empty target refusal, and terminal-order ID reuse.
 
 **Exit:** the strict durability claim is backed by an actual journal implementation and recovery rehearsals, not configuration prose.
 

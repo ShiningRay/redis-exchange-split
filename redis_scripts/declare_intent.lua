@@ -59,6 +59,11 @@ if not quantity or quantity <= 0 then return fail('INVALID_PRICE_OR_QUANTITY') e
 
 local existing_hash = redis.call('HGET', intent_key, 'request_hash')
 if existing_hash then
+  -- A legacy terminal tombstone migrated as an ABORTED intent blocks ID reuse,
+  -- matching the legacy DUPLICATE_ORDER_ID semantics.
+  if redis.call('HGET', intent_key, 'legacy_terminal') == '1' then
+    return fail('DUPLICATE_ORDER_ID')
+  end
   if existing_hash ~= request_hash then
     return fail('REQUEST_HASH_MISMATCH')
   end

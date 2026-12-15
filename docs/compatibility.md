@@ -3,6 +3,8 @@
 The split engine borrows the original gem's public shape, numeric conventions, and
 Lua semantics wherever they remain correct across two Redis instances. It is **not**
 a drop-in replacement, and the original gem can never be pointed at split state.
+Runtime compatibility with the legacy gem is not required; the supported upgrade path
+is the one-way data migration described in `docs/runbook.md`.
 
 ## Supported API
 

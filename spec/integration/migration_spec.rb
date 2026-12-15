@@ -3,6 +3,11 @@
 require 'spec_helper'
 
 RSpec.describe 'M6: legacy migration and rehearsal' do
+  before do
+    matching_redis.flushdb
+    account_redis.flushdb
+  end
+
   def snapshot(overrides = {})
     {
       'symbol' => 'BTCUSDT',

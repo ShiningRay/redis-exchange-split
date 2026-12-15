@@ -120,6 +120,11 @@ ABORTED
 - `MATCHED`: book/order changes and the complete outbox batch are committed.
 - `ABORTED`: no match can subsequently execute under this intent.
 
+An imported legacy terminal order is stored as an `ABORTED` intent with
+`legacy_terminal=1`. `declare_intent.lua` returns `DUPLICATE_ORDER_ID` for that ID
+before comparing request hashes, so a client retry cannot recreate a terminal legacy
+order under split mode.
+
 Recovery may release a hold only after the matching side confirms `ABORTED`, or after it has confirmed `MATCHED` and all required settlement events are applied. Timeout alone authorizes neither path.
 
 ### 4.2 Settlement Result
@@ -322,15 +327,35 @@ The legacy single-Redis `audit_user_balances(fix: true)` is forbidden in split m
 
 ## 13. Migration from redis-exchange
 
-1. Stop new orders and external balance mutations; drain legacy matching.
-2. Capture balances, open orders, books, ledger IDs, asset/market/user-fee configurations, and a global checkpoint.
-3. Populate the matching Redis and assign new symbol epochs.
-4. Reconstruct account holds from each active order's exact `reserved_base`/`reserved_quote` values.
-5. Verify aggregate holds against reserved balances and replay the ledger to the checkpoint.
-6. Start the settlement worker in recovery/validation mode before accepting new intents.
-7. Enable new writes only after differential tests and the migration rehearsal pass.
+Runtime compatibility with the legacy gem is not a goal. Existing state is moved by an
+offline, one-way data migration while the legacy instance is quiesced.
 
-There is no dual-write migration path for balances. Rollback after new split-mode orders requires another settled-watermark migration.
+1. Stop new orders and external balance mutations; wait for in-flight legacy commands.
+2. `LegacyExporter` reads the complete legacy live state: assets and markets, user fee
+   overrides, all balances, active orders, exact book levels and FIFO queues (including
+   partially filled makers), sequences, tickers, ledger sequences, fees, optional
+   `account_ledger` history, maintenance mode, and recent terminal-order tombstones.
+   A before/after state fingerprint refuses an export that raced a writer.
+3. Populate two empty split Redis databases. The target domain must not contain prior
+   split state; `--apply` refuses unless empty.
+4. Reconstruct account holds from each active order's exact `reserved_base` or
+   `reserved_quote`, copy balances and ledger sequences, and verify aggregate holds
+   against reserved balances. Non-order reserved funds (manual locks) are rejected.
+5. Write matching orders, intents, negative-score BUY book levels, and FIFO queues in
+   exported order. Verify queue order, book scores, and volume, then verify every
+   migrated record against the snapshot.
+6. Terminal legacy order-ID protection: legacy terminal tombstones become ABORTED intents with
+   `legacy_terminal=1`; `declare_intent.lua` returns `DUPLICATE_ORDER_ID` for those IDs.
+7. Start the settlement worker in validation mode before accepting new intents. The
+   migrated settlement outbox is empty; active orders already have persistent orders,
+   holds, and intents.
+8. Enable new writes only after `--plan`, `--apply`, and `--verify` pass and the legacy
+   archive is retained.
+
+There is no dual-write migration path for balances. Historical matching projections
+and unexported ledger history stay in the legacy Redis archive. Rollback before new
+split-mode orders is the legacy instance itself; after that, a reverse settled-watermark
+migration would be required and is not automatic.
 
 ## 14. Compatibility Boundary
 

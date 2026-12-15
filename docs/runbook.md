@@ -159,41 +159,78 @@ capture. Quiesce deposits/withdrawals or re-apply them manually.
 
 ## 9. Legacy Migration
 
-Snapshot format (JSON) for `script/migrate_legacy.rb`:
+Runtime compatibility with the legacy gem is not a goal. The supported upgrade path is
+a one-way data migration from a quiesced legacy Redis. The legacy instance is read-only
+during export and remains the rollback source until new split orders are accepted.
 
-```json
-{
-  "symbol": "BTCUSDT",
-  "base_asset": "BTC",
-  "quote_asset": "USDT",
-  "assets": { "BTC": { "balance_scale": 100000000 }, "USDT": { "balance_scale": 100 } },
-  "market": { "price_scale": 100, "quantity_scale": 100000000, "maker_fee_bps": 5,
-               "taker_fee_bps": 10, "min_qty": 100000, "min_notional": 1000, "status": "OPEN" },
-  "balances": { "seller": { "BTC": { "available": 960000000, "reserved": 40000000 } } },
-  "orders": [
-    { "order_id": "legacy-1", "user_id": "seller", "symbol": "BTCUSDT", "side": "SELL",
-      "type": "LIMIT", "price": 3000000, "quantity": 40000000, "remaining": 40000000,
-      "reserved_base": 40000000, "reserved_quote": 0, "status": "OPEN", "sequence": 1 }
-  ],
-  "ledger_seq": { "seller": { "BTC": 12 } },
-  "epoch": 1,
-  "config_version": 1
-}
+### 9.1 Tools and snapshot
+
+- `script/export_legacy.rb` reads `market:*`, `asset:*`, `user_fees:*`, `balance:*`,
+  active `order:*`, `book:*`, `queue:*`, `volume:*`, `seq:*`, `ticker:*`,
+  `order_tombstone:*`, `ledger_seq:*`, `fees:*`, and `system:maintenance_mode`.
+  It writes a schema-version-2, multi-symbol JSON snapshot. The state fingerprint is
+  computed before and after the export; any change refuses the export.
+  `--with-ledger` additionally exports `account_ledger` for continuity verification
+  and import. Use it only when the legacy ledger is authoritative; direct legacy
+  `set_balance` writes bypass the ledger.
+- `script/migrate_legacy.rb --plan|--apply|--verify snapshot.json` validates and writes
+  the split state. `--plan` checks enabled market/asset scales, user fees, active
+  LIMIT orders, exact `reserved_base`/`reserved_quote` holds against aggregate
+  reserved balances, FIFO queues/book/volume, duplicate IDs, and optional ledger
+  continuity. `--apply` writes holds, orders, intents, FIFO queues, balances,
+  `ledger_seq`, fees, tickers, epochs, and sequence counters. It refuses to run
+  unless both target Redis databases are empty. `--force` wipes known target
+  domains first and is only for retrying an interrupted migration on dedicated,
+  quiesced databases. `--verify` compares every migrated record and queue order
+  against the snapshot; run it before accepting new orders.
+- The legacy single-symbol snapshot shape is still accepted for rehearsals, but the
+  exporter emits schema 2 and handles multiple symbols sharing assets.
+- Terminal legacy order IDs are copied from `order_tombstone:*` into ABORTED split
+  intents marked `legacy_terminal=1`. Reusing such an ID returns
+  `DUPLICATE_ORDER_ID`, matching legacy behavior. Tombstones already expired in the
+  legacy instance are not available to copy.
+
+Example:
+
+```bash
+LEGACY_REDIS_URL=redis://127.0.0.1:6379/0 \
+  bundle exec ruby script/export_legacy.rb --output migration-snapshot.json
+
+SPLIT_MATCHING_URL=redis://127.0.0.1:6379/14 \
+SPLIT_ACCOUNT_URL=redis://127.0.0.1:6379/15 \
+  bundle exec ruby script/migrate_legacy.rb --plan migration-snapshot.json
+
+# after the plan is clean and both targets are empty:
+SPLIT_MATCHING_URL=redis://127.0.0.1:6379/14 \
+SPLIT_ACCOUNT_URL=redis://127.0.0.1:6379/15 \
+  bundle exec ruby script/migrate_legacy.rb --apply migration-snapshot.json
+SPLIT_MATCHING_URL=redis://127.0.0.1:6379/14 \
+SPLIT_ACCOUNT_URL=redis://127.0.0.1:6379/15 \
+  bundle exec ruby script/migrate_legacy.rb --verify migration-snapshot.json
 ```
 
-Procedure:
+### 9.2 Cutover procedure
 
-1. Stop new orders and external balance mutations; drain legacy matching.
-2. Capture balances, open orders, configurations, ledger sequence, and a global checkpoint.
-3. Run `--plan`, review warnings and errors, fix every mismatch.
-4. Run `--verify` after `--apply`; reserved balance must equal the reconstructed holds.
-5. Start the settlement worker in validation mode before accepting intents.
-6. Rollback is possible only before new split orders. After that, rollback is another
-   settled-watermark migration, not a dual write.
+1. Stop new orders, deposits/withdrawals, maintenance actions, and any other legacy
+   balance mutation. Wait for in-flight legacy commands to finish.
+2. Export the snapshot. Review warnings and the exported markets/orders/balances.
+3. Provision two empty split Redis databases and point the split configuration at
+   them. Do not point split at the legacy database.
+4. Run `--plan`, resolve every error, then `--apply` and `--verify`.
+5. Start the settlement worker against the split configuration and confirm no
+   pending events or `RECOVERY_REQUIRED` state. The migrated outbox is empty:
+   migrated active orders are already represented as holds and resting orders.
+6. Switch order/balance clients to the split API. Never run the legacy gem against
+   split state.
+7. Keep the legacy Redis as a read-only archive. Rollback before any new split writes
+   is simply keeping clients on legacy Redis. After new split writes, rollback
+   requires a reverse migration; no automatic reverse tool is provided.
 
-Known gap: the rehearsal verifies holds, reserved balances, orders, and configuration.
-It does not replay historical ledger entries, so a legacy ledger history gap must be
-verified with the legacy tooling before the snapshot is taken.
+Historical `trades:*`, `orders:*`, and `depth:*` projections are not copied into the
+split streams; they remain in the legacy archive. `account_ledger` history is copied
+only when exported with `--with-ledger`. External deposits/withdrawals frozen at
+cutover are represented in the exported balances; run reconciliation after the first
+split settlements. Checkpoints are whole-domain, not per symbol.
 
 ## 10. Deployment Rollback
 

@@ -10,6 +10,10 @@
 - Per-symbol settlement worker: own PEL first, idle claiming, strict ordering, ACK after commit.
 - Stable cancellation serialized against matching.
 - Safe outbox GC that requires both the archive and ACK watermarks.
+- Live legacy-data upgrade tooling: `script/export_legacy.rb` (fingerprint-checked,
+  multi-symbol export) and `script/migrate_legacy.rb` (plan/apply/verify with exact
+  holds, FIFO queues, user fees, tickers, fees, optional ledger history, and migrated
+  terminal-order tombstones).
 - Epoch fencing, `RecoveryManager` arbitration, and `RECOVERY_REQUIRED` halts.
 - Reconciliation at a declared watermark and legacy migration rehearsal tooling.
 - Optional strict PostgreSQL journal with idempotent append and settlement-before-ACK ordering.
